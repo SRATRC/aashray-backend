@@ -6,8 +6,7 @@ import {
   FlatBooking,
   Transactions,
   FlatDb,
-  UtsavDb,
-  RoomBlock
+  UtsavDb
 } from '../../models/associations.js';
 import {
   ROOM_STATUS_PENDING_CHECKIN,
@@ -62,13 +61,11 @@ import {
   createFlatBooking,
   createRoomBooking,
   roomCharge,
-  fetchActiveRoomBlocks,
   getOverlappingRoomBookings,
   getPriorityOrderForMonth,
   isSeniorCitizen,
   resolveSearchGenders
 } from '../../helpers/roomBooking.helper.js';
-import { findUtsavOnBoundaryDates } from '../../helpers/utsavBooking.helper.js';
 import {
   checkRollingWindowLimitForCards,
   getRollingWindowWarning,
@@ -1457,23 +1454,10 @@ export const blockRoom = async (req, res) => {
     throw new ApiError(400, ERR_ROOM_NOT_FOUND);
   }
 
-  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   for (const room of rooms) {
     await room.update(
       {
         roomstatus: ROOM_BLOCKED,
-        updatedBy: req.user.username
-      },
-      { transaction: t }
-    );
-    await RoomBlock.create(
-      {
-        roomno: room.roomno,
-        start_date: today,
-        end_date: null,
-        reason: 'Admin blocked',
-        status: 'active',
-        createdBy: req.user.username,
         updatedBy: req.user.username
       },
       { transaction: t }
@@ -1512,10 +1496,6 @@ export const unblockRoom = async (req, res) => {
         updatedBy: req.user.username
       },
       { transaction: t }
-    );
-    await RoomBlock.update(
-      { status: 'cancelled', updatedBy: req.user.username },
-      { where: { roomno: room.roomno, status: 'active' }, transaction: t }
     );
   }
 
@@ -2897,6 +2877,9 @@ export const bulkRoomBooking = async (req, res) => {
   if (!bookings || !Array.isArray(bookings) || bookings.length === 0) {
     throw new ApiError(400, 'Bookings array is required and cannot be empty');
   }
+  if (floor_pref && !['SC', 'ground', '1st'].includes(floor_pref)) {
+    throw new ApiError(400, 'Invalid floor preference');
+  }
 
   const submittedCardnos = bookings.map((booking) => String(booking?.cardno || '').trim());
   const duplicateCardnos = submittedCardnos.filter(
@@ -2914,11 +2897,6 @@ export const bulkRoomBooking = async (req, res) => {
   const results = [];
 
   const priorityList = await getPriorityOrderForMonth(checkin_date);
-
-  const boundaryUtsav =
-    nights === 1
-      ? (await findUtsavOnBoundaryDates(checkin_date, checkout_date)) || null
-      : null;
 
   if (submittedCardnos.some((cardno) => !cardno)) {
     throw new ApiError(400, 'Card number is required for each booking row');
@@ -2945,7 +2923,6 @@ export const bulkRoomBooking = async (req, res) => {
   );
 
   const overlapByCard = await getOverlappingRoomBookings(checkin_date, checkout_date, [...cardsByNo.keys()], t);
-  const activeRoomBlocks = await fetchActiveRoomBlocks(checkin_date, checkout_date);
 
   const notify = [];
   for (const b of bookings) {
@@ -2975,11 +2952,7 @@ export const bulkRoomBooking = async (req, res) => {
         t,
         true, // pay at centre (cash pending), like a single admin booking
         excludeRooms,
-        null,
-        priorityList,
-        true, // skipCap: confirmed + billed, warning below
-        boundaryUtsav,
-        activeRoomBlocks
+        priorityList
       );
     } catch (err) {
       if (err?.message === ERR_ROOM_NO_BED_AVAILABLE) {

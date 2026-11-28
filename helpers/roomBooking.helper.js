@@ -21,6 +21,7 @@ import {
   SENIOR_CITIZEN_MIN_AGE
 } from '../config/constants.js';
 import {
+  RoomAllocationPriority,
   RoomBooking,
   RoomDb,
   FlatBooking,
@@ -294,7 +295,7 @@ export async function getPriorityOrderForMonth(checkinDate) {
     const list = rec.priority_order.split(',').map((s) => s.trim()).filter(Boolean);
     return list.length > 0 ? list : defaultList;
   } catch (err) {
-    logger.warn('get_priority_order_failed', { checkinDate, error: err.message });
+    logger.error('get_priority_order_failed', { checkinDate, error: err.message });
     return defaultList;
   }
 }
@@ -349,62 +350,6 @@ export const resolveSearchGenders = (gender, isSenior = false) => {
   return [baseGender];
 };
 
-async function fetchBlockedRoomnos(checkin, queryCheckout) {
-  try {
-    const blocks = await RoomBlock.findAll({
-      attributes: ['roomno'],
-      where: {
-        status: 'active',
-        start_date: { [Sequelize.Op.lt]: queryCheckout },
-        [Sequelize.Op.or]: [
-          { end_date: null },
-          { end_date: { [Sequelize.Op.gte]: checkin } }
-        ]
-      }
-    });
-    return blocks.map((b) => b.roomno);
-  } catch (err) {
-    logger.warn('fetch_blocked_rooms_failed', { error: err.message });
-    return [];
-  }
-}
-
-export async function fetchActiveRoomBlocks(checkin, checkout) {
-  try {
-    const windowCheckout = checkin === checkout
-      ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-      : checkout;
-    return await RoomBlock.findAll({
-      attributes: ['roomno', 'start_date', 'end_date'],
-      where: {
-        status: 'active',
-        start_date: { [Sequelize.Op.lt]: windowCheckout },
-        [Sequelize.Op.or]: [
-          { end_date: null },
-          { end_date: { [Sequelize.Op.gte]: checkin } }
-        ]
-      }
-    });
-  } catch (err) {
-    logger.warn('fetch_active_room_blocks_failed', { error: err.message });
-    return [];
-  }
-}
-
-export function blockedRoomsInRange(activeRoomBlocks, start, end) {
-  if (!Array.isArray(activeRoomBlocks) || activeRoomBlocks.length === 0) return [];
-  const rangeEnd = start === end
-    ? moment(start, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : end;
-  return activeRoomBlocks
-    .filter(
-      (b) =>
-        b.start_date < rangeEnd &&
-        (b.end_date === null || b.end_date >= start)
-    )
-    .map((b) => b.roomno);
-}
-
 export async function findRoom(
   checkin,
   checkout,
@@ -414,13 +359,8 @@ export async function findRoom(
   t = null,
   floorPref = null,
   priorityList = null,
-  adminBlockedRooms = null,
   isSenior = null
 ) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : checkout;
-  const blocked = adminBlockedRooms ?? (await fetchBlockedRoomnos(checkin, queryCheckout));
   const priority = priorityList || (await getPriorityOrderForMonth(checkin));
 
   const senior = isSenior !== null && isSenior !== undefined
@@ -432,7 +372,7 @@ export async function findRoom(
 
   for (const g of searchGenders) {
     const room = await findRoomOfGender(
-      checkin, checkout, room_type, g, gender, excludeRooms, t, isGroundPref, priority, blocked
+      checkin, checkout, room_type, g, gender, excludeRooms, t, isGroundPref, priority
     );
     if (room) return room;
   }
@@ -448,8 +388,7 @@ async function findRoomOfGender(
   excludeRooms,
   t,
   floorPref,
-  priorityList,
-  adminBlockedRooms
+  priorityList
 ) {
   const isGroundPref = typeof floorPref === 'boolean'
     ? floorPref
@@ -459,9 +398,6 @@ async function findRoomOfGender(
   const queryCheckout = checkin === checkout
     ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
     : checkout;
-
-  const blockedRooms = Array.isArray(adminBlockedRooms) ? adminBlockedRooms : [];
-  const allExcluded = [...new Set([...excludeRooms, ...blockedRooms])];
 
   const orderClause = buildPriorityOrderClause(priorityList, isGroundPref);
 
@@ -486,9 +422,9 @@ async function findRoomOfGender(
       }
     ]
   };
-  if (allExcluded.length > 0) {
+  if (excludeRooms.length > 0) {
     whereConditions[Sequelize.Op.and].push({
-      roomno: { [Sequelize.Op.notIn]: allExcluded }
+      roomno: { [Sequelize.Op.notIn]: excludeRooms }
     });
   }
 
@@ -509,61 +445,6 @@ async function findRoomOfGender(
   }
 
   return RoomDb.findOne(queryOptions);
-}
-
-export async function findAllRooms(checkin, checkout, room_type, gender, floorPref = null, priorityList = null, isSenior = null) {
-  const windowCheckout = checkin === checkout
-    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : checkout;
-  const blockedRooms = await fetchBlockedRoomnos(checkin, windowCheckout);
-  const bookings = await RoomBooking.findAll({
-    where: {
-      [Sequelize.Op.or]: [
-        {
-          [Sequelize.Op.and]: [
-            { checkin: { [Sequelize.Op.gte]: checkin } },
-            { checkin: { [Sequelize.Op.lt]: windowCheckout } }
-          ]
-        },
-        {
-          [Sequelize.Op.and]: [
-            { checkout: { [Sequelize.Op.gt]: checkin } },
-            { checkout: { [Sequelize.Op.lte]: windowCheckout } }
-          ]
-        },
-        {
-          [Sequelize.Op.and]: [
-            { checkin: { [Sequelize.Op.lte]: checkin } },
-            { checkout: { [Sequelize.Op.gte]: windowCheckout } }
-          ]
-        }
-      ],
-      status: {
-        [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED]
-      }
-    }
-  });
-  const bookedRooms = [...new Set([...bookings.map((x) => x.roomno), ...blockedRooms])];
-  const priority = priorityList || (await getPriorityOrderForMonth(checkin));
-  const senior = isSenior !== null && isSenior !== undefined
-    ? Boolean(isSenior)
-    : (gender === 'SCM' || gender === 'SCF');
-  const isGroundPref = senior || floorPref === 'ground' || floorPref === '1st' || floorPref === true;
-  const orderClause = buildPriorityOrderClause(priority, isGroundPref);
-
-  return RoomDb.findAll({
-    where: {
-      roomno: {
-        [Sequelize.Op.notLike]: 'NA%',
-        [Sequelize.Op.notLike]: 'WL%',
-        [Sequelize.Op.notIn]: bookedRooms
-      },
-      roomstatus: STATUS_AVAILABLE,
-      roomtype: room_type,
-      ...(gender && { gender })
-    },
-    order: orderClause
-  });
 }
 
 export async function bookRoomForMumukshus(
@@ -687,11 +568,7 @@ export async function createRoomBooking(
   t,
   cashAllowed = false,
   excludeRooms = [],
-  customAmount = null,
-  priorityList = null,
-  skipCap = false,
-  boundaryUtsav = undefined,
-  activeRoomBlocks = null
+  priorityList = null
 ) {
   const isSenior = isSeniorCitizen(user?.dob, checkin);
   const gender = user_gender.endsWith('M') ? 'M' : user_gender.endsWith('F') ? 'F' : user_gender;
@@ -735,7 +612,6 @@ export async function createRoomBooking(
     t,
     wantsGround,
     priorityList,
-    activeRoomBlocks ? blockedRoomsInRange(activeRoomBlocks, checkin, checkout) : null,
     isSenior
   );
 
@@ -1105,7 +981,6 @@ export async function checkRoomAvailabilityForMumukshus(
             assignedRooms,
             null,
             wantsGround,
-            null,
             null,
             isSenior
           );

@@ -10,7 +10,7 @@ import {
   AdminRoles,
   Roles
 } from '../../../models/associations.js';
-import { STATUS_ACTIVE, ROLE_ROOM_ADMIN } from '../../../config/constants.js';
+import { STATUS_ACTIVE, STATUS_OFFPREM, ROLE_ROOM_ADMIN } from '../../../config/constants.js';
 import RoomFactory from '../../factories/roomFactory.js';
 
 jest.mock('../../../utils/sendMail.js');
@@ -49,8 +49,9 @@ describe('Admin Bulk Room Booking (/api/v1/admin/stay/bulk_book)', () => {
         gender: 'M',
         mobno: '9999900001',
         res_status: 'GUEST',
-        status: STATUS_ACTIVE,
-        dob: '1960-01-01'
+        status: STATUS_OFFPREM,
+        dob: '1960-01-01',
+        updatedBy: 'test'
       },
       {
         cardno: TEST_CARD_2,
@@ -58,8 +59,9 @@ describe('Admin Bulk Room Booking (/api/v1/admin/stay/bulk_book)', () => {
         gender: 'M',
         mobno: '9999900002',
         res_status: 'GUEST',
-        status: STATUS_ACTIVE,
-        dob: '1995-05-05'
+        status: STATUS_OFFPREM,
+        dob: '1995-05-05',
+        updatedBy: 'test'
       }
     ]);
 
