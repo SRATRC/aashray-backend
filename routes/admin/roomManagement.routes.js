@@ -31,7 +31,9 @@ import {
   guestsByDateAndRoomtype,
   updateFlatBookingStatus,
   fetchLateCheckoutFees,
-  revokeLateCheckoutFee
+  revokeLateCheckoutFee,
+  fetchRoomCredits,
+  fetchRoomCreditHistory
 } from '../../controllers/admin/roomManagement.controller.js';
 import { auth, authorizeRoles } from '../../middleware/AdminAuth.js';
 import { ROLE_OFFICE_ADMIN, ROLE_SUPER_ADMIN, ROLE_ROOM_ADMIN, ROLE_HOUSEKEEPING_ADMIN, ROLE_KIOSK_ADMIN } from '../../config/constants.js';
@@ -93,5 +95,8 @@ router.get('/daywise_report', CatchAsync(dayWiseGuestCountReport));
 router.get('/guestsByDateAndRoomtype', CatchAsync(guestsByDateAndRoomtype));
 router.get('/late-checkout-fees', CatchAsync(fetchLateCheckoutFees));
 router.put('/late-checkout-fees/revoke', CatchAsync(revokeLateCheckoutFee));
+
+router.get('/credits', CatchAsync(fetchRoomCredits));
+router.get('/credits/history', CatchAsync(fetchRoomCreditHistory));
 
 export default router;

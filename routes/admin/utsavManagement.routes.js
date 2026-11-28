@@ -53,7 +53,9 @@ import {
   utsavParticipantHistoryReport,
   utsavGroupAudit,
   sendUtsavGroupReminder,
-  changeUtsavPackage
+  changeUtsavPackage,
+  fetchUtsavCredits,
+  fetchUtsavCreditHistory
 } from '../../controllers/admin/utsavManagement.controller.js';
 
 import { auth, authorizeRoles } from '../../middleware/AdminAuth.js';
@@ -216,5 +218,8 @@ utsavAdminRouter.post('/reallot-bed', authorizeRoles(...ALLOCATION_ROLES), Catch
 utsavAdminRouter.get('/allotted-beds-report', authorizeRoles(...ALLOCATION_ROLES), CatchAsync(getAllottedBedsReport));
 utsavAdminRouter.post('/swap-beds', authorizeRoles(...ALLOCATION_ROLES), CatchAsync(swapBeds));
 utsavAdminRouter.get('/participant-stay-history', authorizeRoles(...ALLOCATION_ROLES), CatchAsync(getParticipantStayHistory));
+
+utsavAdminRouter.get('/credits', CatchAsync(fetchUtsavCredits));
+utsavAdminRouter.get('/credits/history', CatchAsync(fetchUtsavCreditHistory));
 
 export { utsavPublicRouter, utsavAdminRouter };

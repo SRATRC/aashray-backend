@@ -24,7 +24,9 @@ import {
   previewCreateBusGroup,
   previewUpdateBusGroup,
   createBulkMasterUpload,
-  previewBulkMasterUpload
+  previewBulkMasterUpload,
+  fetchTravelCredits,
+  fetchTravelCreditHistory
 } from '../../controllers/admin/travelManagement.controller.js';
 import { auth, authorizeRoles } from '../../middleware/AdminAuth.js';
 import { ROLE_SUPER_ADMIN, ROLE_TRAVEL_ADMIN, ROLE_DRI_TRAVEL_ADMIN } from '../../config/constants.js';
@@ -34,6 +36,8 @@ router.use(auth);
 router.use(authorizeRoles(ROLE_TRAVEL_ADMIN, ROLE_SUPER_ADMIN, ROLE_DRI_TRAVEL_ADMIN));
 
 router.get('/upcoming', CatchAsync(fetchUpcomingBookings));
+router.get('/credits', authorizeRoles(ROLE_TRAVEL_ADMIN, ROLE_SUPER_ADMIN), CatchAsync(fetchTravelCredits));
+router.get('/credits/history', authorizeRoles(ROLE_TRAVEL_ADMIN, ROLE_SUPER_ADMIN), CatchAsync(fetchTravelCreditHistory));
 router.get('/summary', CatchAsync(fetchSummary));
 router.get('/driver', CatchAsync(fetchBookingForDriver));
 

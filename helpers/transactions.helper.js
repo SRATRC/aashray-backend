@@ -1,4 +1,14 @@
-import { CardDb, Transactions, TravelBusPassengers, TravelBusGroup } from '../models/associations.js';
+import {
+  CardDb,
+  Transactions,
+  TravelBusPassengers,
+  TravelBusGroup,
+  RoomBooking,
+  FlatBooking,
+  TravelDb,
+  UtsavBooking,
+  FoodDb
+} from '../models/associations.js';
 import {
   STATUS_PAYMENT_COMPLETED,
   STATUS_CASH_COMPLETED,
@@ -20,7 +30,8 @@ import {
   MAX_APP_PAYMENT_DURATION_MINUTES
 } from '../config/constants.js';
 import { v4 as uuidv4 } from 'uuid';
-import { Sequelize } from 'sequelize';
+import { Sequelize, QueryTypes } from 'sequelize';
+import database from '../config/database.js';
 import ApiError from '../utils/ApiError.js';
 import Razorpay from 'razorpay';
 import moment from 'moment';
@@ -1125,3 +1136,386 @@ export const resolveOrderForTransactions = async (transactions, t) => {
   );
   return order;
 };
+
+/**
+ * Fetches and formats credit ledger history for a given cardno and category.
+ * Handles both additions (status: 'credited') and deductions (credits used),
+ * including unrefunded cancellations for travel & utsav.
+ */
+export async function getCreditTransactionsByCard(cardno, category) {
+  const Op = Sequelize.Op;
+  const allTransactions = await Transactions.findAll({
+    where: {
+      cardno,
+      [Op.or]: [
+        { status: STATUS_CREDITED },
+        {
+          status: STATUS_PAYMENT_COMPLETED,
+          description: { [Op.like]: '%credits used:%' }
+        },
+        {
+          status: STATUS_CANCELLED,
+          category: { [Op.in]: [TYPE_TRAVEL, TYPE_UTSAV] },
+          description: { [Op.like]: '%credits used:%' }
+        }
+      ]
+    },
+    order: [['createdAt', 'ASC']],
+    raw: true
+  });
+
+  let remainingCredits = 0;
+  const formatted = [];
+
+  for (const t of allTransactions) {
+    const actualCategory = t.category;
+    const isUsed =
+      (t.status === STATUS_PAYMENT_COMPLETED ||
+        (t.status === STATUS_CANCELLED && [TYPE_TRAVEL, TYPE_UTSAV].includes(actualCategory))) &&
+      t.description?.toLowerCase().includes('credits used');
+
+    const isMeal = (cat) => ['breakfast', 'lunch', 'dinner'].includes(cat);
+
+    const categoryMatch = (actualCat, queryCat) => {
+      if (queryCat === 'food') return isMeal(actualCat);
+      return actualCat === queryCat;
+    };
+
+    if (t.status === STATUS_CREDITED && categoryMatch(actualCategory, category)) {
+      const match = t.description?.match(/credits added:\s*(\d+)/i);
+      const creditedAmount = match ? parseInt(match[1], 10) : Number(t.amount || 0);
+      const discountUsed = Number(t.discount || 0);
+
+      // If credits were originally used for this booking and later restored on cancellation
+      if (discountUsed > 0 && String(t.createdAt) !== String(t.updatedAt)) {
+        // Record initial credit deduction when booking was made
+        remainingCredits -= discountUsed;
+        const isPaid = creditedAmount > discountUsed;
+        const amt = Number(t.amount || 0);
+
+        formatted.push({
+          cardno: t.cardno,
+          bookingid: t.bookingid,
+          razorpay_order_id: t.razorpay_order_id || null,
+          date: t.createdAt,
+          credited_amount: null,
+          credits_used: discountUsed,
+          discount_used: discountUsed,
+          amount_paid: isPaid ? amt : 0,
+          amount_unpaid: isPaid ? 0 : amt,
+          is_paid: isPaid,
+          transaction_type: 'USED',
+          remaining_credit: remainingCredits
+        });
+
+        // Record credit restoration upon cancellation
+        remainingCredits += creditedAmount;
+        formatted.push({
+          cardno: t.cardno,
+          bookingid: t.bookingid,
+          razorpay_order_id: t.razorpay_order_id || null,
+          date: t.updatedAt || t.createdAt,
+          credited_amount: creditedAmount,
+          credits_used: null,
+          discount_used: null,
+          amount_paid: 0,
+          transaction_type: 'CREDITED',
+          remaining_credit: remainingCredits
+        });
+      } else if (creditedAmount > 0) {
+        remainingCredits += creditedAmount;
+        formatted.push({
+          cardno: t.cardno,
+          bookingid: t.bookingid,
+          razorpay_order_id: t.razorpay_order_id || null,
+          date: t.updatedAt || t.createdAt,
+          credited_amount: creditedAmount,
+          credits_used: null,
+          discount_used: null,
+          amount_paid: 0,
+          transaction_type: 'CREDITED',
+          remaining_credit: remainingCredits
+        });
+      }
+    } else if (isUsed) {
+      const match = t.description?.match(/credits used:\s*(\d+)/i);
+      const used = match ? parseInt(match[1], 10) : (Number(t.discount) || 0);
+
+      // Skip 0 credits used entries (e.g. 0-night day visit bookings with 0 charges)
+      if (used <= 0) {
+        continue;
+      }
+
+      const isFlatBooking = actualCategory === TYPE_FLAT;
+      const deductFromCategory = isFlatBooking ? TYPE_ROOM : actualCategory;
+
+      if (categoryMatch(deductFromCategory, category)) {
+        remainingCredits -= used;
+
+        let isPaid = false;
+        const amt = Number(t.amount) || 0;
+        if (t.status === STATUS_PAYMENT_COMPLETED || t.status === STATUS_CASH_COMPLETED) {
+          isPaid = true;
+        } else if (t.status === STATUS_CREDITED) {
+          const matchCredits = t.description?.match(/credits added:\s*(\d+)/i);
+          const creditedTotal = matchCredits ? parseInt(matchCredits[1], 10) : 0;
+          if (creditedTotal > (Number(t.discount) || 0)) {
+            isPaid = true;
+          } else {
+            isPaid = false;
+          }
+        }
+
+        formatted.push({
+          cardno: t.cardno,
+          bookingid: t.bookingid,
+          razorpay_order_id: t.razorpay_order_id || null,
+          date: t.createdAt,
+          credited_amount: null,
+          credits_used: used,
+          discount_used: used,
+          amount_paid: isPaid ? amt : 0,
+          amount_unpaid: isPaid ? 0 : amt,
+          is_paid: isPaid,
+          transaction_type: 'USED',
+          remaining_credit: remainingCredits
+        });
+      }
+    }
+  }
+
+  // Sort chronologically in case a restored transaction added an earlier createdAt event
+  formatted.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  // Recalculate running credit balance in exact chronological order
+  let running = 0;
+  for (const item of formatted) {
+    if (item.transaction_type === 'CREDITED') {
+      running += Number(item.credited_amount || 0);
+    } else {
+      running -= Number(item.credits_used || 0);
+    }
+    item.remaining_credit = running;
+  }
+
+  // Batch-fetch booking details for quick-view in admin ledger modals
+  const bookingIds = [...new Set(formatted.map((f) => f.bookingid).filter(Boolean))];
+  if (bookingIds.length > 0) {
+    const bookingMap = {};
+    try {
+      const [roomBookings, flatBookings, travelBookings, utsavBookings] = await Promise.all([
+        RoomBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
+        FlatBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
+        TravelDb.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
+        UtsavBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => [])
+      ]);
+
+      for (const b of roomBookings) {
+        bookingMap[b.bookingid] = {
+          bookingType: 'Room',
+          bookingid: b.bookingid,
+          roomno: b.roomno,
+          roomtype: b.roomtype,
+          checkin: b.checkin,
+          checkout: b.checkout,
+          nights: b.nights,
+          status: b.status,
+          cardno: b.cardno,
+          bookedBy: b.bookedBy
+        };
+      }
+      for (const b of flatBookings) {
+        bookingMap[b.bookingid] = {
+          bookingType: 'Flat',
+          bookingid: b.bookingid,
+          roomno: b.flatno,
+          roomtype: 'Flat',
+          checkin: b.checkin,
+          checkout: b.checkout,
+          nights: b.nights,
+          status: b.status,
+          cardno: b.cardno,
+          bookedBy: b.bookedBy
+        };
+      }
+      for (const b of travelBookings) {
+        bookingMap[b.bookingid] = {
+          bookingType: 'Travel',
+          bookingid: b.bookingid,
+          date: b.date,
+          pickup_point: b.pickup_point,
+          drop_point: b.drop_point,
+          travel_type: b.type,
+          total_people: b.total_people,
+          status: b.status,
+          cardno: b.cardno,
+          bookedBy: b.bookedBy
+        };
+      }
+      for (const b of utsavBookings) {
+        bookingMap[b.bookingid] = {
+          bookingType: 'Utsav',
+          bookingid: b.bookingid,
+          utsavid: b.utsavid,
+          packageid: b.packageid,
+          arrival: b.arrival,
+          roomno: b.roomno,
+          status: b.status,
+          cardno: b.cardno,
+          bookedBy: b.bookedBy
+        };
+      }
+    } catch (fetchErr) {
+      logger.warn('Failed to batch fetch booking details for credit history', { error: fetchErr.message });
+    }
+
+    for (const item of formatted) {
+      item.booking_details = (item.bookingid && bookingMap[item.bookingid]) || null;
+    }
+  }
+
+  return { formatted, remainingCredits: running };
+}
+
+/**
+ * Generic helper to fetch members holding active credits for a category,
+ * or search any member by cardno/name/mobile.
+ * @param {string} category - 'travel', 'food', 'room', or 'utsav'
+ * @param {string} search - optional query
+ */
+export async function fetchCategoryCredits(category, search = '') {
+  const cleanSearch = search ? String(search).trim() : '';
+
+  if (cleanSearch) {
+    const isNumeric = /^\d+$/.test(cleanSearch);
+    const searchConditions = [
+      { cardno: { [Sequelize.Op.like]: `%${cleanSearch}%` } },
+      { issuedto: { [Sequelize.Op.like]: `%${cleanSearch}%` } }
+    ];
+
+    if (isNumeric) {
+      const cleanMob = cleanSearch.length > 10 ? cleanSearch.slice(-10) : cleanSearch;
+      searchConditions.push({ mobno: cleanMob });
+    }
+
+    const cards = await CardDb.findAll({
+      where: {
+        [Sequelize.Op.or]: searchConditions
+      },
+      attributes: ['cardno', 'issuedto', 'mobno', 'email', 'center', 'res_status', 'credits'],
+      order: [['issuedto', 'ASC']],
+      limit: 50,
+      raw: true
+    });
+
+    const formatted = cards.map((c) => {
+      const parsed = parseCredits(c.credits);
+      const creditVal = parsed[category] || 0;
+      return {
+        cardno: c.cardno,
+        issuedto: c.issuedto,
+        mobno: c.mobno,
+        email: c.email,
+        center: c.center,
+        res_status: c.res_status,
+        creditBalance: creditVal,
+        [`${category}Credit`]: creditVal
+      };
+    });
+
+    return {
+      data: formatted,
+      summary: null
+    };
+  }
+
+  // Load all members holding active credit for this category
+  const cardholders = await database.query(
+    `
+    SELECT
+      cardno,
+      issuedto,
+      mobno,
+      email,
+      center,
+      res_status,
+      credits
+    FROM card_db
+    WHERE credits IS NOT NULL
+      AND TRIM(credits) != ''
+      AND credits != '{}'
+      AND JSON_EXTRACT(credits, '$.${category}') > 0
+    ORDER BY issuedto ASC
+    `,
+    {
+      type: QueryTypes.SELECT,
+      raw: true
+    }
+  );
+
+  let totalCreditsAmount = 0;
+  const formatted = cardholders.map((c) => {
+    const parsed = parseCredits(c.credits);
+    const creditVal = parsed[category] || 0;
+    totalCreditsAmount += creditVal;
+    return {
+      cardno: c.cardno,
+      issuedto: c.issuedto,
+      mobno: c.mobno,
+      email: c.email,
+      center: c.center,
+      res_status: c.res_status,
+      creditBalance: creditVal,
+      [`${category}Credit`]: creditVal
+    };
+  });
+
+  return {
+    data: formatted,
+    summary: {
+      totalMembers: formatted.length,
+      totalCreditsAmount
+    }
+  };
+}
+
+/**
+ * Generic helper to fetch credit history for a member and category.
+ * @param {string} category - 'travel', 'food', 'room', or 'utsav'
+ * @param {string} cardno
+ */
+export async function fetchCategoryCreditHistory(category, cardno) {
+  if (!cardno) {
+    throw new ApiError(400, 'cardno is required');
+  }
+
+  const card = await CardDb.findOne({
+    where: { cardno: String(cardno).trim() },
+    attributes: ['cardno', 'issuedto', 'mobno', 'email', 'center', 'res_status', 'credits'],
+    raw: true
+  });
+
+  if (!card) {
+    throw new ApiError(404, 'Card not found');
+  }
+
+  const { formatted, remainingCredits } = await getCreditTransactionsByCard(card.cardno, category);
+  const parsedCredits = parseCredits(card.credits);
+  const currentBalance = parsedCredits[category] || 0;
+
+  return {
+    card: {
+      cardno: card.cardno,
+      issuedto: card.issuedto,
+      mobno: card.mobno,
+      email: card.email,
+      center: card.center,
+      res_status: card.res_status,
+      currentBalance
+    },
+    transactions: formatted,
+    remainingCredits
+  };
+}
+
+
