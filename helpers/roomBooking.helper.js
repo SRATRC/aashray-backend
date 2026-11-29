@@ -19,10 +19,12 @@ import {
   ROLLING_WINDOW_NIGHT_LIMIT,
   RESEARCH_CENTRE,
   SENIOR_CITIZEN_MIN_AGE,
-  ROOM_ZONES
+  ROOM_ZONES,
+  ROOM_BLOCK_ACTIVE
 } from '../config/constants.js';
 import {
   RoomAllocationPriority,
+  RoomBlock,
   RoomBooking,
   RoomDb,
   FlatBooking,
@@ -67,10 +69,13 @@ function requireMumukshuGroup(mumukshuGroup) {
   }
 }
 
-export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin).add(1, 'day').format('YYYY-MM-DD')
+const exclusiveCheckout = (checkin, checkout) =>
+  checkin === checkout
+    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
     : checkout;
+
+export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
 
   const result = await RoomBooking.findAll({
     attributes: ['cardno', 'checkin', 'checkout', 'nights', 'status'],
@@ -352,6 +357,23 @@ export const resolveSearchGenders = (gender, isSenior = false) => {
   return [base];
 };
 
+export async function fetchBlockedRoomnos(checkin, checkout, transaction = null) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
+  const blocks = await RoomBlock.findAll({
+    attributes: ['roomno'],
+    where: {
+      status: ROOM_BLOCK_ACTIVE,
+      start_date: { [Sequelize.Op.lt]: queryCheckout },
+      [Sequelize.Op.or]: [
+        { end_date: null },
+        { end_date: { [Sequelize.Op.gte]: checkin } }
+      ]
+    },
+    transaction
+  });
+  return blocks.map((b) => b.roomno);
+}
+
 export async function findRoom(
   checkin,
   checkout,
@@ -371,10 +393,12 @@ export async function findRoom(
 
   const isGroundPref = wantsGroundFloor(floorPref, senior);
   const searchGenders = resolveSearchGenders(gender, senior);
+  const blockedRoomnos = await fetchBlockedRoomnos(checkin, checkout, t);
+  const excluded = [...new Set([...excludeRooms, ...blockedRoomnos])];
 
   for (const g of searchGenders) {
     const room = await findRoomOfGender(
-      checkin, checkout, room_type, g, excludeRooms, t, isGroundPref, priority
+      checkin, checkout, room_type, g, excluded, t, isGroundPref, priority
     );
     if (room) return room;
   }
@@ -391,9 +415,7 @@ async function findRoomOfGender(
   isGroundPref,
   priorityList
 ) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : checkout;
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
 
   const orderClause = buildPriorityOrderClause(priorityList, isGroundPref);
 

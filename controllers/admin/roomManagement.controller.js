@@ -1,6 +1,7 @@
 import {
   CardDb,
   RoomDb,
+  RoomBlock,
   RoomAllocationPriority,
   RoomBooking,
   FlatBooking,
@@ -46,7 +47,9 @@ import {
   RESEARCH_CENTRE,
   MSG_ROLLING_WINDOW_ADMIN_WARNING,
   BOOKING_STATUS_PENDING,
-  ROOM_ZONES
+  ROOM_ZONES,
+  ROOM_BLOCK_ACTIVE,
+  ROOM_BLOCK_CANCELLED
 } from '../../config/constants.js';
 import {
   checkFlatAlreadyBooked,
@@ -61,6 +64,7 @@ import {
   checkRoomAlreadyBooked,
   createFlatBooking,
   createRoomBooking,
+  fetchBlockedRoomnos,
   roomCharge,
   getOverlappingRoomBookings,
   getPriorityOrderForMonth,
@@ -1260,6 +1264,11 @@ export const updateRoomBooking = async (req, res) => {
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
 
+  const blockedRoomnos = await fetchBlockedRoomnos(booking.checkin, booking.checkout);
+  if (blockedRoomnos.includes(roomno)) {
+    throw new ApiError(409, `Room ${roomno} is blocked for these dates`);
+  }
+
   const t = await database.transaction();
   req.transaction = t;
 
@@ -1370,17 +1379,40 @@ export const updateFlatBooking = async (req, res) => {
 export const roomList = async (req, res) => {
   req.log.info('room_list_start');
 
+  const today = todayInIndia();
+
   const result = await RoomDb.findAll({
     attributes: ['roomno', 'roomtype', 'gender', 'roomstatus'],
     where: {
       roomno: {
         [Sequelize.Op.notIn]: ['NA', 'WL']
       }
-    }
+    },
+    include: [
+      {
+        model: RoomBlock,
+        as: 'blocks',
+        where: { status: ROOM_BLOCK_ACTIVE },
+        required: false,
+        attributes: ['id', 'start_date', 'end_date', 'reason']
+      }
+    ]
   });
 
-  req.log.info('room_list_success', { count: result.length });
-  return res.status(200).send({ message: 'Success', data: result });
+  const data = result.map((room) => {
+    const plainRoom = room.toJSON();
+    plainRoom.blocks = (plainRoom.blocks || []).map((block) => ({
+      ...block,
+      isExpired: Boolean(block.end_date && block.end_date < today),
+      isCurrent:
+        block.start_date <= today && (!block.end_date || block.end_date >= today),
+      isFuture: Boolean(block.start_date > today)
+    }));
+    return plainRoom;
+  });
+
+  req.log.info('room_list_success', { count: data.length });
+  return res.status(200).send({ message: 'Success', data });
 };
 
 export const flatList = async (req, res) => {
@@ -1414,7 +1446,10 @@ export const availableRooms = async (req, res) => {
   const isSenior = isSeniorCitizen(card?.dob, booking.checkin);
   const genders = resolveSearchGenders(booking.gender, isSenior);
 
-  const rooms = await findAllRoomsUnfiltered(booking.roomtype, genders);
+  const blockedRoomnos = await fetchBlockedRoomnos(booking.checkin, booking.checkout);
+  const rooms = (await findAllRoomsUnfiltered(booking.roomtype, genders)).filter(
+    (room) => !blockedRoomnos.includes(room.roomno)
+  );
 
   req.log.info('available_rooms_success', { bookingid, roomtype: booking.roomtype, count: rooms.length });
   return res
@@ -1455,10 +1490,23 @@ export const blockRoom = async (req, res) => {
     throw new ApiError(400, ERR_ROOM_NOT_FOUND);
   }
 
+  const today = todayInIndia();
   for (const room of rooms) {
     await room.update(
       {
         roomstatus: ROOM_BLOCKED,
+        updatedBy: req.user.username
+      },
+      { transaction: t }
+    );
+    await RoomBlock.create(
+      {
+        roomno: room.roomno,
+        start_date: today,
+        end_date: null,
+        reason: 'Admin blocked',
+        status: ROOM_BLOCK_ACTIVE,
+        createdBy: req.user.username,
         updatedBy: req.user.username
       },
       { transaction: t }
@@ -1497,6 +1545,10 @@ export const unblockRoom = async (req, res) => {
         updatedBy: req.user.username
       },
       { transaction: t }
+    );
+    await RoomBlock.update(
+      { status: ROOM_BLOCK_CANCELLED, updatedBy: req.user.username },
+      { where: { roomno: room.roomno, status: ROOM_BLOCK_ACTIVE, end_date: null }, transaction: t }
     );
   }
 
@@ -2237,6 +2289,7 @@ export async function findAllRoomsForDay(date, room_type, gender) {
   });
 
   const bookedRoomNos = bookings.map((b) => b.roomno);
+  const blockedRoomNos = await fetchBlockedRoomnos(date, date);
 
   // Step 2: Get available rooms from roomdb excluding booked ones
   return RoomDb.findAll({
@@ -2244,7 +2297,7 @@ export async function findAllRoomsForDay(date, room_type, gender) {
       roomtype: room_type,
       roomstatus: ROOM_STATUS_AVAILABLE,
       roomno: {
-        [Sequelize.Op.notIn]: bookedRoomNos
+        [Sequelize.Op.notIn]: [...bookedRoomNos, ...blockedRoomNos]
       },
       ...(gender && { gender })
     },
@@ -3094,4 +3147,233 @@ export const deleteAllocationPriority = async (req, res) => {
 
   await record.destroy();
   return res.status(200).send({ message: 'Allocation priority rule removed successfully' });
+};
+
+const todayInIndia = () => moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
+
+const BED_ROOMNO = /^[0-9]+[a-zA-Z]$/;
+const baseRoomNo = (roomno) => (BED_ROOMNO.test(roomno) ? roomno.slice(0, -1) : roomno);
+const isBedOf = (base, roomno) => /^[a-zA-Z]?$/.test(roomno.slice(base.length));
+
+const syncRoomBlockedFlag = async (roomnos, username, transaction) => {
+  const uniqueRoomnos = [...new Set(roomnos)].filter(Boolean);
+  if (uniqueRoomnos.length === 0) return;
+
+  const stillBlocked = await RoomBlock.findAll({
+    where: { roomno: { [Op.in]: uniqueRoomnos }, status: ROOM_BLOCK_ACTIVE, end_date: null },
+    attributes: ['roomno'],
+    transaction
+  });
+  const stillBlockedSet = new Set(stillBlocked.map((b) => b.roomno));
+  const toClear = uniqueRoomnos.filter((roomno) => !stillBlockedSet.has(roomno));
+  if (toClear.length === 0) return;
+
+  await RoomDb.update(
+    { roomstatus: ROOM_STATUS_AVAILABLE, updatedBy: username },
+    {
+      where: { roomno: { [Op.in]: toClear }, roomstatus: ROOM_BLOCKED },
+      transaction
+    }
+  );
+};
+
+export const createRoomBlock = async (req, res) => {
+  const { roomno, roomnos, start_date, end_date, reason, blockAllBeds = true } = req.body;
+  const targetRoomNos = roomnos || roomno;
+  req.log.info('create_room_block_start', { roomno, roomnos, start_date, end_date, blockAllBeds });
+
+  if (!targetRoomNos || !start_date) {
+    throw new ApiError(400, 'roomno/roomnos and start_date are required');
+  }
+  if (!moment(start_date, 'YYYY-MM-DD', true).isValid()) {
+    throw new ApiError(400, 'Invalid start_date format, must be YYYY-MM-DD');
+  }
+  if (end_date && !moment(end_date, 'YYYY-MM-DD', true).isValid()) {
+    throw new ApiError(400, 'Invalid end_date format, must be YYYY-MM-DD');
+  }
+  if (end_date && end_date < start_date) {
+    throw new ApiError(400, 'end_date must be on or after start_date');
+  }
+  const today = todayInIndia();
+  const effectiveEndDate = end_date || null;
+  if (!effectiveEndDate && start_date > today) {
+    throw new ApiError(400, 'Permanent blocks must start today or earlier; use an end_date for scheduled blocks');
+  }
+
+  let roomsToBlock = [];
+  if (Array.isArray(targetRoomNos)) {
+    const rooms = await RoomDb.findAll({
+      attributes: ['roomno'],
+      where: { roomno: { [Op.in]: targetRoomNos } }
+    });
+    const foundRoomNos = new Set(rooms.map((r) => r.roomno));
+    const unknownRoomNos = targetRoomNos.filter((r) => !foundRoomNos.has(r));
+    if (unknownRoomNos.length > 0) {
+      throw new ApiError(400, `${ERR_ROOM_NOT_FOUND}: ${unknownRoomNos.join(', ')}`);
+    }
+    roomsToBlock = rooms;
+  } else if (blockAllBeds) {
+    const base = baseRoomNo(targetRoomNos);
+    const rooms = await RoomDb.findAll({
+      attributes: ['roomno'],
+      where: { roomno: { [Op.like]: `${base}%` } }
+    });
+    roomsToBlock = rooms.filter((r) => isBedOf(base, r.roomno));
+  } else {
+    const room = await RoomDb.findOne({
+      attributes: ['roomno'],
+      where: { roomno: targetRoomNos }
+    });
+    if (room) roomsToBlock = [room];
+  }
+
+  if (roomsToBlock.length === 0) {
+    throw new ApiError(400, ERR_ROOM_NOT_FOUND);
+  }
+
+  const t = await database.transaction();
+  req.transaction = t;
+
+  const windowEnd = effectiveEndDate || '9999-12-31';
+
+  const overlappingBookings = await RoomBooking.findAll({
+    attributes: ['roomno', 'cardno', 'checkin', 'checkout'],
+    where: {
+      roomno: { [Op.in]: roomsToBlock.map(r => r.roomno) },
+      status: { [Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] },
+      checkin: { [Op.lte]: windowEnd },
+      checkout: { [Op.gt]: start_date }
+    },
+    transaction: t
+  });
+  let warning = null;
+  if (overlappingBookings.length > 0) {
+    const sample = overlappingBookings.slice(0, 3).map(b => `${b.roomno} (${b.checkin} to ${b.checkout})`).join(', ');
+    warning = `Existing booking(s) found in date range for: ${sample}${overlappingBookings.length > 3 ? ` (+${overlappingBookings.length - 3} more)` : ''}`;
+  }
+
+  const existingBlocks = await RoomBlock.findAll({
+    attributes: ['roomno'],
+    where: {
+      roomno: { [Op.in]: roomsToBlock.map((r) => r.roomno) },
+      status: ROOM_BLOCK_ACTIVE,
+      start_date,
+      end_date: effectiveEndDate
+    },
+    transaction: t
+  });
+  const alreadyBlocked = new Set(existingBlocks.map((b) => b.roomno));
+
+  const createdBlocks = [];
+  for (const r of roomsToBlock) {
+    if (alreadyBlocked.has(r.roomno)) continue;
+
+    const blockRecord = await RoomBlock.create(
+      {
+        roomno: r.roomno,
+        start_date,
+        end_date: effectiveEndDate,
+        reason: reason || null,
+        status: ROOM_BLOCK_ACTIVE,
+        createdBy: req.user.username,
+        updatedBy: req.user.username
+      },
+      { transaction: t }
+    );
+    createdBlocks.push(blockRecord);
+  }
+
+  if (effectiveEndDate === null && createdBlocks.length > 0) {
+    await RoomDb.update(
+      { roomstatus: ROOM_BLOCKED, updatedBy: req.user.username },
+      { where: { roomno: { [Op.in]: createdBlocks.map((b) => b.roomno) } }, transaction: t }
+    );
+  }
+
+  await t.commit();
+  req.log.info('create_room_block_success', { count: createdBlocks.length });
+  return res.status(200).send({
+    message: `Successfully blocked ${createdBlocks.length} beds`,
+    data: createdBlocks,
+    warning: warning || undefined
+  });
+};
+
+export const cancelRoomBlock = async (req, res) => {
+  const { id } = req.params;
+  const cancelAllBeds = req.body?.cancelAllBeds ?? (req.query?.allBeds === 'true' || req.query?.cancelAllBeds === 'true');
+  req.log.info('cancel_room_block_start', { id, cancelAllBeds });
+
+  const block = await RoomBlock.findByPk(id);
+  if (!block || block.status !== ROOM_BLOCK_ACTIVE) {
+    throw new ApiError(404, 'Active room block not found');
+  }
+
+  let blocks = [block];
+  if (cancelAllBeds) {
+    const base = baseRoomNo(block.roomno);
+    const sameDateBlocks = await RoomBlock.findAll({
+      where: {
+        status: ROOM_BLOCK_ACTIVE,
+        start_date: block.start_date,
+        end_date: block.end_date,
+        roomno: { [Op.like]: `${base}%` }
+      }
+    });
+    blocks = sameDateBlocks.filter((b) => isBedOf(base, b.roomno));
+  }
+
+  const t = await database.transaction();
+  req.transaction = t;
+  await RoomBlock.update(
+    { status: ROOM_BLOCK_CANCELLED, updatedBy: req.user.username },
+    { where: { id: { [Op.in]: blocks.map((b) => b.id) } }, transaction: t }
+  );
+  await syncRoomBlockedFlag(
+    blocks.map((b) => b.roomno),
+    req.user.username,
+    t
+  );
+  await t.commit();
+
+  req.log.info('cancel_room_block_success', { id, cancelAllBeds, count: blocks.length });
+  return res.status(200).send({
+    message: cancelAllBeds
+      ? 'Room blocks cancelled successfully for all beds'
+      : 'Room block cancelled successfully'
+  });
+};
+
+export const bulkCancelRoomBlocks = async (req, res) => {
+  const { roomnos, includeFuture = false, includePermanent = false } = req.body;
+  req.log.info('bulk_cancel_room_blocks_start', { count: roomnos ? roomnos.length : 0 });
+
+  if (!roomnos || !Array.isArray(roomnos) || roomnos.length === 0) {
+    throw new ApiError(400, 'roomnos array is required');
+  }
+
+  const t = await database.transaction();
+  req.transaction = t;
+  const today = todayInIndia();
+  const scopes = [
+    { start_date: { [Op.lte]: today }, end_date: { [Op.gte]: today } }
+  ];
+  if (includeFuture) scopes.push({ start_date: { [Op.gt]: today }, end_date: { [Op.ne]: null } });
+  if (includePermanent) scopes.push({ end_date: null });
+  const [affectedCount] = await RoomBlock.update(
+    { status: ROOM_BLOCK_CANCELLED, updatedBy: req.user.username },
+    {
+      where: {
+        status: ROOM_BLOCK_ACTIVE,
+        roomno: { [Op.in]: roomnos },
+        [Op.or]: scopes
+      },
+      transaction: t
+    }
+  );
+  await syncRoomBlockedFlag(roomnos, req.user.username, t);
+  await t.commit();
+
+  req.log.info('bulk_cancel_room_blocks_success', { affected: affectedCount });
+  return res.status(200).send({ message: `Successfully cancelled current blocks for ${affectedCount} beds`, cancelled: affectedCount });
 };

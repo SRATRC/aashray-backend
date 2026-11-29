@@ -81,6 +81,8 @@ export const ROOM_STATUS_CHECKEDIN = 'checkedin';
 export const ROOM_STATUS_CHECKEDOUT = 'checkedout';
 export const ROOM_STATUS_AVAILABLE = 'available';
 export const ROOM_BLOCKED = 'blocked';
+export const ROOM_BLOCK_ACTIVE = 'active';
+export const ROOM_BLOCK_CANCELLED = 'cancelled';
 export const SENIOR_CITIZEN_MIN_AGE = 60;
 export const ROOM_ZONES = ['OAG_1st', 'OAG_2nd', 'NAG_1st', 'NAG_2nd'];
 
