@@ -301,7 +301,7 @@ function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId 
   });
 }
 
-export async function lockRoomIfFree(roomno, checkin, checkout, t) {
+async function lockRoomIfFree(roomno, checkin, checkout, t) {
   const room = await RoomDb.findOne({
     attributes: ['roomno'],
     where: { roomno, roomstatus: STATUS_AVAILABLE },
