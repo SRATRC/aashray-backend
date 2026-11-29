@@ -1,11 +1,8 @@
 'use strict';
 
-// One allocation-priority rule per month, and one global default (month NULL).
 // A plain UNIQUE(month) would let many NULL rows through (MySQL treats NULLs as
 // distinct), so a stored generated column maps NULL -> 0 and carries the
 // unique index. Months are 1-12, so 0 never collides with a real month.
-// Idempotent; existing duplicates are collapsed first (the oldest row per month is kept: the readers use findOne with no order,
-// which returns the lowest id).
 
 const TABLE = 'room_allocation_priorities';
 const COLUMN = 'month_key';

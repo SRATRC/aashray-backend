@@ -74,14 +74,11 @@ router.get('/available_rooms/:bookingid', CatchAsync(availableRooms));
 router.get('/available_rooms_for_day', CatchAsync(availableRoomsForDay))
 router.get('/fetch_room_bookings/:cardno', CatchAsync(fetchRoomBookingsByCard));
 
-// room allocation priority routes
 router.get('/allocation_priority', CatchAsync(getAllocationPriorities));
 router.put('/allocation_priority', CatchAsync(updateAllocationPriority));
 router.delete('/allocation_priority/:month', CatchAsync(deleteAllocationPriority));
 
-// bulk room booking route
 router.post('/bulk_book', catchAsyncRetry(bulkRoomBooking));
-
 
 // flat routes
 router.post('/bookFlat/:mobno', CatchAsync(flatBooking));

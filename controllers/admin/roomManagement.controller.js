@@ -47,6 +47,7 @@ import {
   RESEARCH_CENTRE,
   MSG_ROLLING_WINDOW_ADMIN_WARNING,
   BOOKING_STATUS_PENDING,
+  ROOM_ZONES,
   ROOM_BLOCK_ACTIVE,
   ROOM_BLOCK_CANCELLED
 } from '../../config/constants.js';
@@ -186,7 +187,7 @@ const handleOverstayCheckout = async ({
     booking.floor_pref,
     guest,
     dbTransaction,
-    true
+    { cashAllowed: true }
   );
 
   // Mark original booking as checked-out.
@@ -776,7 +777,7 @@ export const roomBooking = async (req, res) => {
       floor_pref,
       card,
       t,
-      true
+      { cashAllowed: true }
     );
   }
 
@@ -2942,6 +2943,10 @@ export const bulkRoomBooking = async (req, res) => {
     throw new ApiError(400, `Duplicate card number in bulk booking: ${duplicateCardnos[0]}`);
   }
 
+  if (submittedCardnos.some((cardno) => !cardno)) {
+    throw new ApiError(400, 'Card number is required for each booking row');
+  }
+
   const nights = await calculateNights(checkin_date, checkout_date);
   const t = await database.transaction();
   req.transaction = t;
@@ -2951,9 +2956,6 @@ export const bulkRoomBooking = async (req, res) => {
 
   const priorityList = await getPriorityOrderForMonth(checkin_date);
 
-  if (submittedCardnos.some((cardno) => !cardno)) {
-    throw new ApiError(400, 'Card number is required for each booking row');
-  }
   const cardsByNo = new Map();
   for (const cardno of [...submittedCardnos].sort()) {
     const card = await CardDb.findOne({
@@ -2971,8 +2973,7 @@ export const bulkRoomBooking = async (req, res) => {
     [...cardsByNo.values()],
     checkin_date,
     checkout_date,
-    t,
-    true
+    t
   );
 
   const overlapByCard = await getOverlappingRoomBookings(checkin_date, checkout_date, [...cardsByNo.keys()], t);
@@ -3003,9 +3004,7 @@ export const bulkRoomBooking = async (req, res) => {
         floor_pref || null,
         card,
         t,
-        true, // pay at centre (cash pending), like a single admin booking
-        excludeRooms,
-        priorityList
+        { cashAllowed: true, excludeRooms, priorityList }
       );
     } catch (err) {
       if (err?.message === ERR_ROOM_NO_BED_AVAILABLE) {
@@ -3014,7 +3013,7 @@ export const bulkRoomBooking = async (req, res) => {
       throw err;
     }
 
-    const roomno = bookingResult.bookedRoomNo || bookingResult.roomno || 'NA';
+    const roomno = bookingResult.bookedRoomNo || 'NA';
     const isWaiting = roomno === 'NA';
     const cap = capByCard.get(card.cardno);
     const row = {
@@ -3031,7 +3030,7 @@ export const bulkRoomBooking = async (req, res) => {
     notify.push({
       card,
       isWaiting,
-      bookingId: bookingResult.bookingid || bookingResult.bookingId
+      bookingId: bookingResult.bookingId
     });
   }
 
@@ -3100,16 +3099,15 @@ export const updateAllocationPriority = async (req, res) => {
     throw new ApiError(400, 'priority_order string is required');
   }
 
-  const ALLOWED = ['OAG_1st', 'OAG_2nd', 'NAG_1st', 'NAG_2nd'];
   const tokens = priority_order.split(',').map((s) => s.trim()).filter(Boolean);
   if (
-    tokens.length !== 4 ||
+    tokens.length !== ROOM_ZONES.length ||
     new Set(tokens).size !== tokens.length ||
-    tokens.some((x) => !ALLOWED.includes(x))
+    tokens.some((x) => !ROOM_ZONES.includes(x))
   ) {
     throw new ApiError(
       400,
-      `priority_order must be a comma-separated list of distinct values from: ${ALLOWED.join(', ')}`
+      `priority_order must be a comma-separated list of distinct values from: ${ROOM_ZONES.join(', ')}`
     );
   }
   const cleanPriorityOrder = tokens.join(',');
