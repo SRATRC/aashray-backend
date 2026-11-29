@@ -69,10 +69,13 @@ function requireMumukshuGroup(mumukshuGroup) {
   }
 }
 
-export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin).add(1, 'day').format('YYYY-MM-DD')
+const exclusiveCheckout = (checkin, checkout) =>
+  checkin === checkout
+    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
     : checkout;
+
+export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
 
   const result = await RoomBooking.findAll({
     attributes: ['cardno', 'checkin', 'checkout', 'nights', 'status'],
@@ -355,9 +358,7 @@ export const resolveSearchGenders = (gender, isSenior = false) => {
 };
 
 export async function fetchBlockedRoomnos(checkin, checkout, transaction = null) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : checkout;
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
   const blocks = await RoomBlock.findAll({
     attributes: ['roomno'],
     where: {
@@ -414,9 +415,7 @@ async function findRoomOfGender(
   isGroundPref,
   priorityList
 ) {
-  const queryCheckout = checkin === checkout
-    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
-    : checkout;
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
 
   const orderClause = buildPriorityOrderClause(priorityList, isGroundPref);
 

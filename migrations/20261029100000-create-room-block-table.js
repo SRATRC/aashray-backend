@@ -3,12 +3,7 @@
 /** @type {import('sequelize-cli').Migration} */
 module.exports = {
   async up(queryInterface, Sequelize) {
-    const existing = (await queryInterface.showAllTables()).map((t) =>
-      String(typeof t === 'object' ? t.tableName || t.table_name : t).toLowerCase()
-    );
-    // Idempotent: sequelize.sync() at boot may already have created the table
-    // (prod did), in which case only the backfill below is still needed.
-    if (!existing.includes('room_block')) await queryInterface.createTable('room_block', {
+    if (!(await queryInterface.tableExists('room_block'))) await queryInterface.createTable('room_block', {
       id: {
         type: Sequelize.INTEGER,
         primaryKey: true,
@@ -32,7 +27,6 @@ module.exports = {
       end_date: {
         type: Sequelize.DATEONLY,
         allowNull: true
-        // NULL = permanent block
       },
       reason: {
         type: Sequelize.STRING(255),
@@ -61,7 +55,6 @@ module.exports = {
       }
     });
 
-    // Migrate existing permanently-blocked rooms into room_block
     await queryInterface.sequelize.query(`
       INSERT INTO room_block (roomno, start_date, end_date, reason, status, createdBy, updatedBy, createdAt, updatedAt)
       SELECT r.roomno,

@@ -21,7 +21,6 @@ const RoomBlock = sequelize.define(
       type: DataTypes.DATEONLY,
       allowNull: true,
       defaultValue: null
-      // NULL = permanent block
     },
     reason: {
       type: DataTypes.STRING(255),
