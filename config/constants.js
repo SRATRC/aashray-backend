@@ -81,6 +81,8 @@ export const ROOM_STATUS_CHECKEDIN = 'checkedin';
 export const ROOM_STATUS_CHECKEDOUT = 'checkedout';
 export const ROOM_STATUS_AVAILABLE = 'available';
 export const ROOM_BLOCKED = 'blocked';
+export const SENIOR_CITIZEN_MIN_AGE = 60;
+export const ROOM_ZONES = ['OAG_1st', 'OAG_2nd', 'NAG_1st', 'NAG_2nd'];
 
 // TRAVEL
 export const TRAVEL_DETAIL = 'Travel Booking';
@@ -183,6 +185,8 @@ export const MSG_BOOKING_HISTORY_FETCHED =
 export const ROLLING_WINDOW_DAYS = 30;
 export const ROLLING_WINDOW_NIGHT_LIMIT = 9;
 export const MSG_ROLLING_WINDOW_EXCEEDED = `This stay exceeds the ${ROLLING_WINDOW_NIGHT_LIMIT}-night limit within ${ROLLING_WINDOW_DAYS} days and has been placed on the waitlist for approval.`;
+
+export const MSG_ROLLING_WINDOW_ADMIN_WARNING = `This stay exceeds the ${ROLLING_WINDOW_NIGHT_LIMIT}-night limit within ${ROLLING_WINDOW_DAYS} days. It was still booked and billed because it was made by admin.`;
 
 // Why a booking is being held on the waitlist. Orthogonal to `status`:
 // `status` is where the booking is, HOLD_REASON is why it's waiting.
