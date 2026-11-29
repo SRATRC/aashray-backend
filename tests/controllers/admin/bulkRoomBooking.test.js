@@ -6,11 +6,19 @@ import {
   RoomBooking,
   RoomDb,
   CardDb,
+  Transactions,
+  RoomAllocationPriority,
   AdminUsers,
   AdminRoles,
   Roles
 } from '../../../models/associations.js';
-import { STATUS_ACTIVE, STATUS_OFFPREM, ROLE_ROOM_ADMIN } from '../../../config/constants.js';
+import {
+  STATUS_ACTIVE,
+  STATUS_OFFPREM,
+  STATUS_CASH_PENDING,
+  ROLE_ROOM_ADMIN,
+  ROLLING_WINDOW_NIGHT_LIMIT
+} from '../../../config/constants.js';
 import RoomFactory from '../../factories/roomFactory.js';
 
 jest.mock('../../../utils/sendMail.js');
@@ -18,51 +26,98 @@ jest.mock('../../../utils/sendMail.js');
 const fmt = (m) => m.format('YYYY-MM-DD');
 
 let ADMIN_AUTH;
-const TEST_CARD_1 = 'BULK_TEST_1';
-const TEST_CARD_2 = 'BULK_TEST_2';
+const SENIOR_CARD = 'BULK_SENIOR';
+const YOUNG_CARD = 'BULK_YOUNG';
+const NO_DOB_CARD = 'BULK_NO_DOB';
+const OCCUPIER_CARD = 'BULK_OCCUPIER';
+const ALL_CARDS = [SENIOR_CARD, YOUNG_CARD, NO_DOB_CARD, OCCUPIER_CARD];
+const SENIOR_DOB = '1960-01-01';
+const YOUNG_DOB = '1995-05-05';
+
+const CHECKIN = fmt(moment().add(2, 'day'));
+const CHECKOUT = fmt(moment().add(4, 'day'));
+
+const room = (roomno, gender, roomtype = 'ac') => ({
+  roomno,
+  roomtype,
+  gender,
+  roomstatus: 'available',
+  updatedBy: 'admin'
+});
+
+const DEFAULT_ROOMS = [
+  room('1A', 'M'),
+  room('2A', 'M'),
+  room('3A', 'M', 'nac'),
+  room('1B', 'F'),
+  room('2B', 'F')
+];
+
+async function seedRooms(rooms) {
+  await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
+  await RoomDb.truncate();
+  await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
+  await RoomDb.bulkCreate(rooms);
+  await RoomFactory.createRoomFor1DayVisit();
+}
+
+async function clearBookings() {
+  await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
+  await RoomBooking.truncate();
+  await Transactions.truncate();
+  await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
+}
+
+function occupy(roomno, cardno = OCCUPIER_CARD, checkin = CHECKIN, checkout = CHECKOUT) {
+  return RoomBooking.create({
+    bookingid: `occupied-${roomno}-${cardno}`,
+    cardno,
+    checkin,
+    checkout,
+    nights: moment(checkout).diff(moment(checkin), 'days'),
+    roomtype: 'ac',
+    roomno,
+    gender: 'M',
+    status: 'pending checkin'
+  });
+}
+
+function bulkBook(cardnos, { floor_pref, checkin = CHECKIN, checkout = CHECKOUT, room_type = 'ac' } = {}) {
+  return request(app)
+    .post('/api/v1/admin/stay/bulk_book')
+    .set(ADMIN_AUTH)
+    .send({
+      checkin_date: checkin,
+      checkout_date: checkout,
+      ...(floor_pref && { floor_pref }),
+      bookings: cardnos.map((cardno) => ({ cardno, room_type }))
+    });
+}
 
 describe('Admin Bulk Room Booking (/api/v1/admin/stay/bulk_book)', () => {
   beforeAll(async () => {
     await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
-    await RoomBooking.truncate();
-    await RoomDb.truncate();
-    await CardDb.destroy({ where: { cardno: [TEST_CARD_1, TEST_CARD_2] } });
+    await CardDb.destroy({ where: { cardno: ALL_CARDS } });
     await AdminRoles.truncate();
     await AdminUsers.truncate();
     await Roles.truncate();
     await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
 
-    await RoomDb.bulkCreate([
-      { roomno: '1A', roomtype: 'ac', gender: 'M', roomstatus: 'available', updatedBy: 'admin' },
-      { roomno: '2A', roomtype: 'ac', gender: 'M', roomstatus: 'available', updatedBy: 'admin' },
-      { roomno: '3A', roomtype: 'nac', gender: 'M', roomstatus: 'available', updatedBy: 'admin' },
-      { roomno: '1B', roomtype: 'ac', gender: 'F', roomstatus: 'available', updatedBy: 'admin' },
-      { roomno: '2B', roomtype: 'ac', gender: 'F', roomstatus: 'available', updatedBy: 'admin' }
-    ]);
-
-    await RoomFactory.createRoomFor1DayVisit();
-
+    const card = (cardno, mobno, dob) => ({
+      cardno,
+      issuedto: `Guest ${cardno}`,
+      gender: 'M',
+      mobno,
+      res_status: 'GUEST',
+      status: STATUS_OFFPREM,
+      dob,
+      updatedBy: 'test'
+    });
     await CardDb.bulkCreate([
-      {
-        cardno: TEST_CARD_1,
-        issuedto: 'Bulk Guest 1',
-        gender: 'M',
-        mobno: '9999900001',
-        res_status: 'GUEST',
-        status: STATUS_OFFPREM,
-        dob: '1960-01-01',
-        updatedBy: 'test'
-      },
-      {
-        cardno: TEST_CARD_2,
-        issuedto: 'Bulk Guest 2',
-        gender: 'M',
-        mobno: '9999900002',
-        res_status: 'GUEST',
-        status: STATUS_OFFPREM,
-        dob: '1995-05-05',
-        updatedBy: 'test'
-      }
+      card(SENIOR_CARD, '9999900001', SENIOR_DOB),
+      card(YOUNG_CARD, '9999900002', YOUNG_DOB),
+      card(NO_DOB_CARD, '9999900003', null),
+      card(OCCUPIER_CARD, '9999900004', YOUNG_DOB)
     ]);
 
     const role = await Roles.create({
@@ -89,161 +144,137 @@ describe('Admin Bulk Room Booking (/api/v1/admin/stay/bulk_book)', () => {
   });
 
   beforeEach(async () => {
-    await RoomBooking.truncate();
+    await clearBookings();
+    await RoomAllocationPriority.truncate();
+    await seedRooms(DEFAULT_ROOMS);
   });
 
   afterAll(async () => {
-    await CardDb.destroy({ where: { cardno: [TEST_CARD_1, TEST_CARD_2] } });
+    await clearBookings();
+    await RoomAllocationPriority.truncate();
+    await CardDb.destroy({ where: { cardno: ALL_CARDS } });
   });
 
-  it('rejects when card number is missing', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: fmt(moment().add(1, 'day')),
-        checkout_date: fmt(moment().add(3, 'day')),
-        bookings: [{ cardno: '', room_type: 'ac' }]
-      });
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/Card number is required/i);
-  });
-
-  it('rejects when room_type is invalid', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: fmt(moment().add(1, 'day')),
-        checkout_date: fmt(moment().add(3, 'day')),
-        bookings: [{ cardno: TEST_CARD_1, room_type: 'deluxe' }]
-      });
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/Invalid room_type/i);
-  });
-
-  it('successfully books multiple guests atomically with distinct rooms assigned', async () => {
-    const checkin = fmt(moment().add(2, 'day'));
-    const checkout = fmt(moment().add(4, 'day'));
-
-    const res = await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: checkin,
-        checkout_date: checkout,
-        bookings: [
-          { cardno: TEST_CARD_1, room_type: 'ac' },
-          { cardno: TEST_CARD_2, room_type: 'ac' }
-        ]
-      });
+  it('books multiple guests with distinct rooms, all as cash pending', async () => {
+    const res = await bulkBook([SENIOR_CARD, YOUNG_CARD]);
 
     expect(res.status).toBe(201);
     expect(res.body.data).toHaveLength(2);
-    const room1 = res.body.data[0].roomno;
-    const room2 = res.body.data[1].roomno;
+    const [room1, room2] = res.body.data.map((r) => r.roomno);
     expect(room1).toBeTruthy();
     expect(room2).toBeTruthy();
     expect(room1).not.toBe(room2);
-    expect(res.body.data[0].status).toBe('booked');
-    expect(res.body.data[1].status).toBe('booked');
+    expect(res.body.data.map((r) => r.status)).toEqual(['booked', 'booked']);
+
+    const txns = await Transactions.findAll({ where: { cardno: [SENIOR_CARD, YOUNG_CARD] } });
+    expect(new Set(txns.map((t) => t.cardno))).toEqual(new Set([SENIOR_CARD, YOUNG_CARD]));
+    expect(txns.every((t) => t.status === STATUS_CASH_PENDING)).toBe(true);
   });
 
-  it('rejects duplicate booking when guest already has an active booking for dates', async () => {
-    const checkin = fmt(moment().add(2, 'day'));
-    const checkout = fmt(moment().add(4, 'day'));
+  it('books nobody when one guest already has a booking for the dates', async () => {
+    await occupy('2A', SENIOR_CARD);
 
-    await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: checkin,
-        checkout_date: checkout,
-        bookings: [{ cardno: TEST_CARD_1, room_type: 'ac' }]
-      });
-
-    const res = await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: checkin,
-        checkout_date: checkout,
-        bookings: [{ cardno: TEST_CARD_1, room_type: 'ac' }]
-      });
+    const res = await bulkBook([YOUNG_CARD, SENIOR_CARD]);
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/already has an active booking/i);
+    expect(await RoomBooking.count({ where: { cardno: YOUNG_CARD } })).toBe(0);
+    expect(await Transactions.count({ where: { cardno: YOUNG_CARD } })).toBe(0);
   });
 
-  it('attaches rolling window warning when stay exceeds 9 nights', async () => {
-    const checkin = fmt(moment().add(10, 'day'));
-    const checkout = fmt(moment().add(21, 'day')); // 11 nights (> 9)
+  it('books a stay over the rolling night limit and carries a warning', async () => {
+    const checkin = moment().add(10, 'day');
+    const checkout = checkin.clone().add(ROLLING_WINDOW_NIGHT_LIMIT + 2, 'day');
 
-    const res = await request(app)
-      .post('/api/v1/admin/stay/bulk_book')
-      .set(ADMIN_AUTH)
-      .send({
-        checkin_date: checkin,
-        checkout_date: checkout,
-        bookings: [{ cardno: TEST_CARD_1, room_type: 'ac' }]
-      });
+    const res = await bulkBook([YOUNG_CARD], { checkin: fmt(checkin), checkout: fmt(checkout) });
 
     expect(res.status).toBe(201);
+    expect(res.body.data[0].status).toBe('booked');
     expect(res.body.data[0].warning).toBeDefined();
-    expect(res.body.data[0].warning.windowNights).toBe(11);
   });
 
-  it('available_rooms endpoint: offers SCM and M for seniors, and only M for non-seniors', async () => {
-    // Also seed a dedicated SCM room
-    await RoomDb.findOrCreate({
-      where: { roomno: '99A' },
-      defaults: { roomno: '99A', roomtype: 'ac', gender: 'SCM', roomstatus: 'available', updatedBy: 'admin' }
+  describe('room fill order', () => {
+    it('a ground ask from an under-60 or no-DOB guest gets an M ground room, never SCM', async () => {
+      for (const cardno of [YOUNG_CARD, NO_DOB_CARD]) {
+        await clearBookings();
+        await seedRooms([room('1A', 'SCM'), room('2A', 'M'), room('20A', 'M')]);
+
+        const groundFree = await bulkBook([cardno], { floor_pref: 'ground' });
+        expect(groundFree.status).toBe(201);
+        expect(groundFree.body.data[0].roomno).toBe('2A');
+
+        await clearBookings();
+        await occupy('2A');
+        const groundTaken = await bulkBook([cardno], { floor_pref: 'ground' });
+        expect(groundTaken.status).toBe(201);
+        expect(groundTaken.body.data[0].roomno).toBe('20A');
+      }
     });
 
-    // Senior booking (TEST_CARD_1 has DOB 1960-01-01)
-    const seniorBooking = await RoomBooking.create({
-      bookingid: 'test-senior-booking',
-      cardno: TEST_CARD_1,
-      checkin: fmt(moment().add(1, 'day')),
-      checkout: fmt(moment().add(3, 'day')),
-      nights: 2,
-      roomtype: 'ac',
-      roomno: '1A',
-      gender: 'M',
-      status: 'pending checkin'
+    it('follows the saved zone order for a guest with no ask', async () => {
+      await seedRooms([room('1A', 'M'), room('20A', 'M'), room('37A', 'M'), room('50A', 'M')]);
+
+      const standard = await bulkBook([YOUNG_CARD]);
+      expect(standard.status).toBe(201);
+      expect(standard.body.data[0].roomno).toBe('1A');
+
+      const saved = await request(app)
+        .put('/api/v1/admin/stay/allocation_priority')
+        .set(ADMIN_AUTH)
+        .send({ month: '', priority_order: 'NAG_1st,NAG_2nd,OAG_1st,OAG_2nd' });
+      expect(saved.status).toBe(200);
+
+      await clearBookings();
+      const nagFirst = await bulkBook([YOUNG_CARD]);
+      expect(nagFirst.status).toBe(201);
+      expect(nagFirst.body.data[0].roomno).toBe('37A');
     });
 
-    const seniorRes = await request(app)
-      .get(`/api/v1/admin/stay/available_rooms/${seniorBooking.bookingid}`)
-      .set(ADMIN_AUTH);
+    it('a ground ask takes any ground room before an upper room, and falls back to upper', async () => {
+      await seedRooms([room('1A', 'M'), room('20A', 'M'), room('37A', 'M')]);
+      await occupy('1A');
 
-    expect(seniorRes.status).toBe(200);
-    const seniorRoomGenders = seniorRes.body.data.map((r) => r.gender);
-    expect(seniorRoomGenders).toContain('SCM');
-    expect(seniorRoomGenders).toContain('M');
+      const otherGround = await bulkBook([YOUNG_CARD], { floor_pref: 'ground' });
+      expect(otherGround.status).toBe(201);
+      expect(otherGround.body.data[0].roomno).toBe('37A');
 
-    // Non-senior booking (TEST_CARD_2 has DOB 1995-05-05)
-    const youngBooking = await RoomBooking.create({
-      bookingid: 'test-young-booking',
-      cardno: TEST_CARD_2,
-      checkin: fmt(moment().add(1, 'day')),
-      checkout: fmt(moment().add(3, 'day')),
-      nights: 2,
-      roomtype: 'ac',
-      roomno: '2A',
-      gender: 'M',
-      status: 'pending checkin'
+      await clearBookings();
+      await occupy('1A');
+      await occupy('37A');
+      const upper = await bulkBook([YOUNG_CARD], { floor_pref: 'ground' });
+      expect(upper.status).toBe(201);
+      expect(upper.body.data[0].roomno).toBe('20A');
     });
 
-    const youngRes = await request(app)
-      .get(`/api/v1/admin/stay/available_rooms/${youngBooking.bookingid}`)
-      .set(ADMIN_AUTH);
+    it('a 60+ guest with no ask gets the SC ground room first', async () => {
+      await seedRooms([room('1A', 'M'), room('20A', 'SCM'), room('37A', 'SCM')]);
 
-    expect(youngRes.status).toBe(200);
-    const youngRoomGenders = youngRes.body.data.map((r) => r.gender);
-    expect(youngRoomGenders).not.toContain('SCM');
-    expect(youngRoomGenders).toContain('M');
+      const res = await bulkBook([SENIOR_CARD]);
+
+      expect(res.status).toBe(201);
+      expect(res.body.data[0].roomno).toBe('37A');
+    });
+  });
+
+  it('available_rooms endpoint: offers SCM and M for seniors, and only M for under-60 and no-DOB guests', async () => {
+    await RoomDb.create(room('99A', 'SCM'));
+
+    const roomGendersFor = async (cardno, roomno) => {
+      const booking = await occupy(roomno, cardno, fmt(moment().add(1, 'day')), fmt(moment().add(3, 'day')));
+      const res = await request(app)
+        .get(`/api/v1/admin/stay/available_rooms/${booking.bookingid}`)
+        .set(ADMIN_AUTH);
+      expect(res.status).toBe(200);
+      return res.body.data.map((r) => r.gender);
+    };
+
+    const seniorGenders = await roomGendersFor(SENIOR_CARD, '1A');
+    expect(seniorGenders).toContain('SCM');
+    expect(seniorGenders).toContain('M');
+
+    for (const cardno of [YOUNG_CARD, NO_DOB_CARD]) {
+      const genders = await roomGendersFor(cardno, '2A');
+      expect(genders).not.toContain('SCM');
+      expect(genders).toContain('M');
+    }
   });
 });

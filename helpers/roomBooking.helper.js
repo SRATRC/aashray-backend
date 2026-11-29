@@ -18,7 +18,8 @@ import {
   HOLD_REASON,
   ROLLING_WINDOW_NIGHT_LIMIT,
   RESEARCH_CENTRE,
-  SENIOR_CITIZEN_MIN_AGE
+  SENIOR_CITIZEN_MIN_AGE,
+  ROOM_ZONES
 } from '../config/constants.js';
 import {
   RoomAllocationPriority,
@@ -66,10 +67,6 @@ function requireMumukshuGroup(mumukshuGroup) {
   }
 }
 
-// Room bookings held by these cards that overlap [checkin, checkout), grouped by
-// cardno. The preview path needs WHICH card clashes and on WHAT dates so it can
-// name the clash per person, instead of failing the whole request with one
-// message. checkRoomAlreadyBooked keeps its boolean contract on top of this.
 export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
   const queryCheckout = checkin === checkout
     ? moment(checkin).add(1, 'day').format('YYYY-MM-DD')
@@ -276,7 +273,7 @@ async function bookAvailableRoom(
 }
 
 export async function getPriorityOrderForMonth(checkinDate) {
-  const defaultList = ['OAG_1st', 'OAG_2nd', 'NAG_1st', 'NAG_2nd'];
+  const defaultList = [...ROOM_ZONES];
   try {
     const parsed = checkinDate
       ? moment(checkinDate, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY'])
@@ -284,10 +281,10 @@ export async function getPriorityOrderForMonth(checkinDate) {
     const monthNum = parsed && parsed.isValid() ? parsed.month() + 1 : null;
     let rec = null;
     if (monthNum) {
-      rec = await RoomAllocationPriority.findOne({ where: { month: monthNum } });
+      rec = await RoomAllocationPriority.findOne({ where: { month: monthNum }, order: [['id', 'ASC']] });
     }
     if (!rec) {
-      rec = await RoomAllocationPriority.findOne({ where: { month: null } });
+      rec = await RoomAllocationPriority.findOne({ where: { month: null }, order: [['id', 'ASC']] });
     }
     if (!rec || !rec.priority_order) {
       return defaultList;
@@ -309,20 +306,19 @@ export function buildPriorityOrderClause(priorityList, isGroundPref = false) {
     orderedList = [...firstFloor, ...secondFloor];
   }
 
-  const oag1Index = orderedList.indexOf('OAG_1st') !== -1 ? orderedList.indexOf('OAG_1st') + 1 : 99;
-  const oag2Index = orderedList.indexOf('OAG_2nd') !== -1 ? orderedList.indexOf('OAG_2nd') + 1 : 99;
-  const nag1Index = orderedList.indexOf('NAG_1st') !== -1 ? orderedList.indexOf('NAG_1st') + 1 : 99;
-  const nag2Index = orderedList.indexOf('NAG_2nd') !== -1 ? orderedList.indexOf('NAG_2nd') + 1 : 99;
+  const rank = Object.fromEntries(
+    ROOM_ZONES.map((zone) => [zone, orderedList.includes(zone) ? orderedList.indexOf(zone) + 1 : 99])
+  );
 
   const ROOMNO_SHAPE = "roomno REGEXP '^[0-9]+[A-Za-z]$'";
   return [
     Sequelize.literal(`
       CASE
         WHEN NOT (${ROOMNO_SHAPE}) THEN 99
-        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 1 AND 18 THEN ${oag1Index}
-        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 19 AND 36 THEN ${oag2Index}
-        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 37 AND 48 THEN ${nag1Index}
-        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 49 AND 60 THEN ${nag2Index}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 1 AND 18 THEN ${rank.OAG_1st}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 19 AND 36 THEN ${rank.OAG_2nd}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 37 AND 48 THEN ${rank.NAG_1st}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 49 AND 60 THEN ${rank.NAG_2nd}
         ELSE 99
       END ASC
     `),
@@ -342,12 +338,18 @@ export function isSeniorCitizen(dob, referenceDate = null) {
   return false;
 }
 
+const baseGender = (gender) =>
+  gender.endsWith('M') ? 'M' : gender.endsWith('F') ? 'F' : gender;
+
+const wantsGroundFloor = (floorPref, isSenior) =>
+  Boolean(isSenior) || ['SC', 'ground', '1st'].includes(floorPref) || floorPref === true;
+
 export const resolveSearchGenders = (gender, isSenior = false) => {
-  const baseGender = gender.endsWith('M') ? 'M' : gender.endsWith('F') ? 'F' : gender;
+  const base = baseGender(gender);
   if (isSenior) {
-    return baseGender === 'M' ? ['SCM', 'M'] : baseGender === 'F' ? ['SCF', 'F'] : [gender];
+    return base === 'M' ? ['SCM', 'M'] : base === 'F' ? ['SCF', 'F'] : [gender];
   }
-  return [baseGender];
+  return [base];
 };
 
 export async function findRoom(
@@ -367,12 +369,12 @@ export async function findRoom(
     ? Boolean(isSenior)
     : (gender === 'SCM' || gender === 'SCF');
 
-  const isGroundPref = senior || floorPref === 'ground' || floorPref === '1st' || floorPref === 'SC' || floorPref === true;
+  const isGroundPref = wantsGroundFloor(floorPref, senior);
   const searchGenders = resolveSearchGenders(gender, senior);
 
   for (const g of searchGenders) {
     const room = await findRoomOfGender(
-      checkin, checkout, room_type, g, gender, excludeRooms, t, isGroundPref, priority
+      checkin, checkout, room_type, g, excludeRooms, t, isGroundPref, priority
     );
     if (room) return room;
   }
@@ -384,17 +386,11 @@ async function findRoomOfGender(
   checkout,
   room_type,
   roomGender,
-  requestedGender,
   excludeRooms,
   t,
-  floorPref,
+  isGroundPref,
   priorityList
 ) {
-  const isGroundPref = typeof floorPref === 'boolean'
-    ? floorPref
-    : (floorPref === 'ground' || floorPref === '1st' || floorPref === true || requestedGender === 'SCM' || requestedGender === 'SCF');
-  const normalizedGender = roomGender;
-
   const queryCheckout = checkin === checkout
     ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
     : checkout;
@@ -404,7 +400,7 @@ async function findRoomOfGender(
   const whereConditions = {
     roomstatus: STATUS_AVAILABLE,
     roomtype: room_type,
-    gender: normalizedGender,
+    gender: roomGender,
     [Sequelize.Op.and]: [
       { roomno: { [Sequelize.Op.notLike]: 'NA%' } },
       { roomno: { [Sequelize.Op.notLike]: 'WL%' } },
@@ -566,14 +562,12 @@ export async function createRoomBooking(
   floor_pref,
   user,
   t,
-  cashAllowed = false,
-  excludeRooms = [],
-  priorityList = null
+  { cashAllowed = false, excludeRooms = [], priorityList = null } = {}
 ) {
   const isSenior = isSeniorCitizen(user?.dob, checkin);
-  const gender = user_gender.endsWith('M') ? 'M' : user_gender.endsWith('F') ? 'F' : user_gender;
+  const gender = baseGender(user_gender);
   const bookedBy = user.cardno !== cardno ? user.cardno : null;
-  const wantsGround = isSenior || floor_pref === 'SC' || floor_pref === 'ground' || floor_pref === '1st' || floor_pref === true;
+  const wantsGround = wantsGroundFloor(floor_pref, isSenior);
 
   // If this is a single-night booking that begins on the Utsav end date
   // OR ends on the Utsav start date,
@@ -927,6 +921,7 @@ export async function checkRoomAvailabilityForMumukshus(
 
   var roomDetails = [];
   const assignedRooms = [];
+  const priorityByCheckin = new Map();
 
   for (const group of mumukshuGroup) {
     const { roomType, floorType } = group;
@@ -935,8 +930,8 @@ export async function checkRoomAvailabilityForMumukshus(
     for (const mumukshu of mumukshus) {
       const card = cardDb.filter((item) => item.cardno == mumukshu)[0];
       const isSenior = isSeniorCitizen(card?.dob, checkin_date);
-      const gender = card.gender.endsWith('M') ? 'M' : card.gender.endsWith('F') ? 'F' : card.gender;
-      const wantsGround = isSenior || floorType === 'SC' || floorType === 'ground' || floorType === '1st' || floorType === true;
+      const gender = baseGender(card.gender);
+      const wantsGround = wantsGroundFloor(floorType, isSenior);
 
       const dateRanges = dateRangesByMumukshu[mumukshu];
       for (const range of dateRanges) {
@@ -973,6 +968,9 @@ export async function checkRoomAvailabilityForMumukshus(
         } else if (nights > minNights) {
           // when booking around utsav, 2 or more nights are confirmed
           // but 1 night is waitlisted.
+          if (!priorityByCheckin.has(range.start)) {
+            priorityByCheckin.set(range.start, await getPriorityOrderForMonth(range.start));
+          }
           const roomno = await findRoom(
             range.start,
             range.end,
@@ -981,7 +979,7 @@ export async function checkRoomAvailabilityForMumukshus(
             assignedRooms,
             null,
             wantsGround,
-            null,
+            priorityByCheckin.get(range.start),
             isSenior
           );
           if (roomno) {
