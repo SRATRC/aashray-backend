@@ -76,13 +76,6 @@ export const getWhatsAppQr = async (req, res) => {
  * Clear the stored WhatsApp session and signal WhatsAppService to generate a fresh QR code.
  */
 export const resetWhatsAppSession = async (req, res) => {
-  const t = await database.transaction();
-  req.transaction = t;
-
-  await WaSessionKey.destroy({ where: { session_id: 'whatsapp_default' }, transaction: t });
-  await WaSession.destroy({ where: { id: 'whatsapp_default' }, transaction: t });
-  await t.commit();
-
   fs.writeFileSync(
     STATUS_FILE,
     JSON.stringify({ status: 'connecting', qr: null, updatedAt: new Date().toISOString() }, null, 2)
@@ -91,7 +84,7 @@ export const resetWhatsAppSession = async (req, res) => {
 
   req.log.info('whatsapp_session_reset_requested', { username: req.user?.username });
   return res.status(200).send({
-    message: 'WhatsApp session cleared. Generating a new QR code...'
+    message: 'WhatsApp session reset requested. Generating a new QR code...'
   });
 };
 

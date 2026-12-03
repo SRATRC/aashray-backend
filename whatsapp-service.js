@@ -440,7 +440,9 @@ async function connectToWhatsApp() {
     if (connection === 'close') {
       isConnOpen = false;
       isQueueRunning = false;
-      activeSocket = null;
+      if (activeSocket === sock) {
+        activeSocket = null;
+      }
 
       const statusCode = lastDisconnect?.error instanceof Boom
         ? lastDisconnect.error.output.statusCode
@@ -449,7 +451,9 @@ async function connectToWhatsApp() {
       const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
 
       console.log(`[WA Service] Connection closed. Status Code: ${statusCode}, Logged Out: ${isLoggedOut}`);
-      updateStatus('disconnected', null);
+      if (!isResetting) {
+        updateStatus('disconnected', null);
+      }
 
       if (isLoggedOut) {
         console.log('[WA Service] Session was logged out or invalidated. Deleting credentials from DB to start fresh...');
@@ -530,8 +534,8 @@ async function connectToWhatsApp() {
 }
 
 // Poll for admin-triggered session reset flag
-setInterval(() => {
-  if (!fs.existsSync(RESET_FLAG_FILE)) return;
+setInterval(async () => {
+  if (isResetting || !fs.existsSync(RESET_FLAG_FILE)) return;
   try {
     fs.unlinkSync(RESET_FLAG_FILE);
   } catch (e) {}
@@ -544,11 +548,30 @@ setInterval(() => {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  if (activeSocket) {
+  const sockToClose = activeSocket;
+  activeSocket = null;
+  if (sockToClose) {
     try {
-      activeSocket.end();
-    } catch (e) {}
-    activeSocket = null;
+      await sockToClose.logout();
+    } catch (e) {
+      try {
+        sockToClose.end();
+      } catch (endErr) {}
+    }
+  }
+  try {
+    const { WaSession, WaSessionKey } = await import('./models/associations.js');
+    const t = await database.transaction();
+    try {
+      await WaSessionKey.destroy({ where: { session_id: 'whatsapp_default' }, transaction: t });
+      await WaSession.destroy({ where: { id: 'whatsapp_default' }, transaction: t });
+      await t.commit();
+    } catch (dbErr) {
+      await t.rollback();
+      throw dbErr;
+    }
+  } catch (err) {
+    console.error('[WA Service] Failed to clear session from DB during reset:', err.message);
   }
   updateStatus('connecting', null);
   reconnectTimer = setTimeout(connectToWhatsApp, 500);

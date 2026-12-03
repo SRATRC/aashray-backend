@@ -1361,19 +1361,17 @@ export async function getCreditTransactionsByCard(cardno, category) {
           };
         }
       } else if (category === 'food') {
-        const numericIds = bookingIds.filter((id) => /^\d+$/.test(String(id))).map(Number);
-        if (numericIds.length > 0) {
-          const foodBookings = await FoodDb.findAll({ where: { id: numericIds }, raw: true });
-          for (const b of foodBookings) {
-            bookingMap[String(b.id)] = {
-              bookingType: 'Food',
-              bookingid: String(b.id),
-              date: b.date,
-              status: 'confirmed',
-              cardno: b.cardno,
-              bookedBy: b.bookedBy
-            };
-          }
+        const foodBookings = await FoodDb.findAll({ where: { id: bookingIds }, raw: true });
+        for (const b of foodBookings) {
+          const hasAnyMeal = Boolean(b.breakfast || b.lunch || b.dinner);
+          bookingMap[String(b.id)] = {
+            bookingType: 'Food',
+            bookingid: String(b.id),
+            date: b.date,
+            status: hasAnyMeal ? STATUS_CONFIRMED : STATUS_CANCELLED,
+            cardno: b.cardno,
+            bookedBy: b.bookedBy
+          };
         }
       }
     } catch (fetchErr) {
