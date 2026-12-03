@@ -422,6 +422,7 @@ async function connectToWhatsApp() {
   activeSocket = sock;
 
   sock.ev.on('connection.update', async (update) => {
+    if (sock !== activeSocket) return;
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {

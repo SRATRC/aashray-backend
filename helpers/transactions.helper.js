@@ -1417,9 +1417,10 @@ export async function fetchCategoryCredits(category, search = '') {
 
   if (cleanSearch) {
     const isNumeric = /^\d+$/.test(cleanSearch);
+    const escapedSearch = cleanSearch.replace(/[\\_%]/g, '\\$&');
     const searchConditions = [
-      { cardno: { [Sequelize.Op.like]: `%${cleanSearch}%` } },
-      { issuedto: { [Sequelize.Op.like]: `%${cleanSearch}%` } }
+      { cardno: { [Sequelize.Op.like]: `%${escapedSearch}%` } },
+      { issuedto: { [Sequelize.Op.like]: `%${escapedSearch}%` } }
     ];
 
     if (isNumeric) {
