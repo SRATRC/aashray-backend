@@ -1466,16 +1466,29 @@ export async function fetchCategoryCredits(category, search = '') {
         ? ['breakfast', 'lunch', 'dinner']
         : [category];
 
-  const historyRows = await database.query(
+  const activeCondition = `
+    credits IS NOT NULL
+    AND TRIM(credits) != ''
+    AND credits != '{}'
+    AND JSON_EXTRACT(credits, '$.${category}') > 0
+  `;
+
+  const cardholders = await database.query(
     `
-    SELECT DISTINCT cardno
-    FROM transactions
-    WHERE category IN (:txCategories)
-      AND (
-        status = :statusCredited
-        OR (status = :statusCompleted AND discount > 0 AND description LIKE '%credits used:%')
-        OR (status = :statusCancelled AND category IN (:travelUtsav) AND discount > 0 AND description LIKE '%credits used:%')
+    SELECT cardno, issuedto, mobno, email, center, res_status, credits
+    FROM card_db
+    WHERE (${activeCondition})
+      OR cardno IN (
+        SELECT cardno
+        FROM transactions
+        WHERE category IN (:txCategories)
+          AND (
+            status = :statusCredited
+            OR (status = :statusCompleted AND discount > 0 AND description LIKE '%credits used:%')
+            OR (status = :statusCancelled AND category IN (:travelUtsav) AND discount > 0 AND description LIKE '%credits used:%')
+          )
       )
+    ORDER BY issuedto ASC
     `,
     {
       replacements: {
@@ -1485,35 +1498,6 @@ export async function fetchCategoryCredits(category, search = '') {
         statusCancelled: STATUS_CANCELLED,
         travelUtsav: [TYPE_TRAVEL, TYPE_UTSAV]
       },
-      type: QueryTypes.SELECT,
-      raw: true
-    }
-  );
-  const historyCardnos = historyRows.map((r) => r.cardno).filter(Boolean);
-
-  const activeCondition = `
-    credits IS NOT NULL
-    AND TRIM(credits) != ''
-    AND credits != '{}'
-    AND JSON_EXTRACT(credits, '$.${category}') > 0
-  `;
-
-  const cardholders = await database.query(
-    historyCardnos.length > 0
-      ? `
-        SELECT cardno, issuedto, mobno, email, center, res_status, credits
-        FROM card_db
-        WHERE (${activeCondition}) OR cardno IN (:historyCardnos)
-        ORDER BY issuedto ASC
-      `
-      : `
-        SELECT cardno, issuedto, mobno, email, center, res_status, credits
-        FROM card_db
-        WHERE ${activeCondition}
-        ORDER BY issuedto ASC
-      `,
-    {
-      replacements: { historyCardnos },
       type: QueryTypes.SELECT,
       raw: true
     }
