@@ -2,6 +2,7 @@ import express from 'express';
 import { 
   getWhatsAppStatus, 
   getWhatsAppQr, 
+  resetWhatsAppSession,
   triggerGroupCreation,
   getGroupReconciliation,
   syncGroupMembers,
@@ -43,6 +44,7 @@ router.use(authorizeRoles(ROLE_SUPER_ADMIN, ROLE_UTSAV_ADMIN, ROLE_ADHYAYAN_ADMI
 // Connection Status & QR Code
 router.get('/status', CatchAsync(getWhatsAppStatus));
 router.get('/qr', CatchAsync(getWhatsAppQr));
+router.post('/reset', authorizeRoles(ROLE_SUPER_ADMIN), CatchAsync(resetWhatsAppSession));
 
 // Manual Group Creation Queue
 router.post('/groups/trigger-create', CatchAsync(triggerGroupCreation));

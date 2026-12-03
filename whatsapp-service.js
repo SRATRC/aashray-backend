@@ -1,5 +1,9 @@
 import './config/environment.js';
-import makeWASocket, { DisconnectReason, BufferJSON } from '@whiskeysockets/baileys';
+import makeWASocket, {
+  DisconnectReason,
+  BufferJSON,
+  fetchLatestBaileysVersion
+} from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import fs from 'fs';
 import path from 'path';
@@ -14,6 +18,7 @@ import moment from 'moment-timezone';
 import cron from 'node-cron';
 
 const STATUS_FILE = path.join(process.cwd(), 'whatsapp_status.json');
+const RESET_FLAG_FILE = path.join(process.cwd(), 'whatsapp_reset.flag');
 
 // Write connection status to a JSON file so Express API instances can read it
 function updateStatus(status, qr = null) {
@@ -33,6 +38,8 @@ let isConnOpen = false;
 let isQueueRunning = false;
 let activeSocket = null;
 let disconnectTimer = null;
+let reconnectTimer = null;
+let isResetting = false;
 let isAlertSent = false;
 
 async function processQueue(sock) {
@@ -390,18 +397,32 @@ async function processQueue(sock) {
 }
 
 async function connectToWhatsApp() {
+  isResetting = false;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   console.log('[WA Service] Initializing connection state...');
   const { state, saveCreds } = await useDatabaseAuthState('whatsapp_default');
 
+  let version;
+  try {
+    ({ version } = await fetchLatestBaileysVersion());
+    console.log(`[WA Service] Using WA Web version: ${version.join('.')}`);
+  } catch (err) {
+    console.warn('[WA Service] Failed to fetch latest WA Web version, using bundled default:', err.message);
+  }
+
   const sock = makeWASocket({
+    ...(version && { version }),
     auth: state,
-    logger: pino({ level: 'warn' }),
-    printQRInTerminal: true
+    logger: pino({ level: 'warn' })
   });
 
   activeSocket = sock;
 
   sock.ev.on('connection.update', async (update) => {
+    if (sock !== activeSocket) return;
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
@@ -420,7 +441,9 @@ async function connectToWhatsApp() {
     if (connection === 'close') {
       isConnOpen = false;
       isQueueRunning = false;
-      activeSocket = null;
+      if (activeSocket === sock) {
+        activeSocket = null;
+      }
 
       const statusCode = lastDisconnect?.error instanceof Boom
         ? lastDisconnect.error.output.statusCode
@@ -429,7 +452,9 @@ async function connectToWhatsApp() {
       const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
 
       console.log(`[WA Service] Connection closed. Status Code: ${statusCode}, Logged Out: ${isLoggedOut}`);
-      updateStatus('disconnected', null);
+      if (!isResetting) {
+        updateStatus('disconnected', null);
+      }
 
       if (isLoggedOut) {
         console.log('[WA Service] Session was logged out or invalidated. Deleting credentials from DB to start fresh...');
@@ -442,8 +467,10 @@ async function connectToWhatsApp() {
         }
       }
 
-      // Reconnect in all cases: if logged out, it will now start fresh and generate a new QR code.
-      setTimeout(connectToWhatsApp, 5000);
+      // Reconnect in all cases unless a manual reset is already restarting the socket.
+      if (!isResetting) {
+        reconnectTimer = setTimeout(connectToWhatsApp, 5000);
+      }
     } else if (connection === 'connecting') {
       updateStatus('connecting', null);
     } else if (connection === 'open') {
@@ -506,6 +533,53 @@ async function connectToWhatsApp() {
 
   sock.ev.on('creds.update', saveCreds);
 }
+
+// Poll for admin-triggered session reset flag
+setInterval(async () => {
+  if (isResetting || !fs.existsSync(RESET_FLAG_FILE)) return;
+  try {
+    fs.unlinkSync(RESET_FLAG_FILE);
+  } catch (e) {}
+
+  console.log('[WA Service] Admin reset flag detected. Restarting WhatsApp socket...');
+  isResetting = true;
+  isConnOpen = false;
+  isQueueRunning = false;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const sockToClose = activeSocket;
+  activeSocket = null;
+  if (sockToClose) {
+    try {
+      sockToClose.ev.removeAllListeners('creds.update');
+    } catch (e) {}
+    try {
+      await sockToClose.logout();
+    } catch (e) {
+      try {
+        sockToClose.end();
+      } catch (endErr) {}
+    }
+  }
+  try {
+    const { WaSession, WaSessionKey } = await import('./models/associations.js');
+    const t = await database.transaction();
+    try {
+      await WaSessionKey.destroy({ where: { session_id: 'whatsapp_default' }, transaction: t });
+      await WaSession.destroy({ where: { id: 'whatsapp_default' }, transaction: t });
+      await t.commit();
+    } catch (dbErr) {
+      await t.rollback();
+      throw dbErr;
+    }
+  } catch (err) {
+    console.error('[WA Service] Failed to clear session from DB during reset:', err.message);
+  }
+  updateStatus('connecting', null);
+  reconnectTimer = setTimeout(connectToWhatsApp, 500);
+}, 2000);
 
 // Schedule daily media cleanup at midnight (00:00)
 cron.schedule('0 0 * * *', () => {

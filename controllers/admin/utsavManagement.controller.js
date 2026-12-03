@@ -36,7 +36,9 @@ import {
   createPendingTransaction,
   cancelTransaction,
   useCredit,
-  parseCredits
+  parseCredits,
+  fetchCategoryCredits,
+  fetchCategoryCreditHistory
 } from '../../helpers/transactions.helper.js';
 
 import {
@@ -4787,3 +4789,31 @@ export const changeUtsavPackage = async (req, res) => {
     }
   });
 };
+
+/**
+ * GET /api/v1/admin/utsav/credits?search=...
+ * Fetch members holding active utsav credits or search any card by cardno/name/mobile.
+ */
+export async function fetchUtsavCredits(req, res) {
+  const { search } = req.query;
+  req.log.info('fetch_utsav_credits_start', { search });
+  const result = await fetchCategoryCredits('utsav', search);
+  return res.status(200).json({
+    success: true,
+    ...result
+  });
+}
+
+/**
+ * GET /api/v1/admin/utsav/credits/history?cardno=...
+ * Fetch complete utsav credit ledger for a card.
+ */
+export async function fetchUtsavCreditHistory(req, res) {
+  const { cardno } = req.query;
+  req.log.info('fetch_utsav_credit_history_start', { cardno });
+  const data = await fetchCategoryCreditHistory('utsav', cardno);
+  return res.status(200).json({
+    success: true,
+    data
+  });
+}

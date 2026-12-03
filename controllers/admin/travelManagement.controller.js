@@ -34,7 +34,9 @@ import {
   adjustTravelAmount,
   cancelPendingTopUps,
   toPaise,
-  TOP_UP_MARK
+  TOP_UP_MARK,
+  fetchCategoryCredits,
+  fetchCategoryCreditHistory
 } from '../../helpers/transactions.helper.js';
 import { sendDualUserNotifications } from '../../helpers/notification.helper.js';
 import { updateWaitingTravelBooking, sendTravelBookingStatusUpdateMail } from '../../helpers/travelBooking.helper.js';
@@ -315,7 +317,7 @@ export const fetchUpcomingBookings = async (req, res) => {
   END AS drop_point`;
 
   const data = await database.query(
-    `SELECT t1.bookingid, t1.bookedBy, t1.date, t1.createdAt,
+    `SELECT t1.bookingid, t1.cardno, t1.bookedBy, t1.date, t1.createdAt,
        ${pickupSelect}, ${dropSelect}, t1.arrival_time,
        CASE 
          WHEN t1.leaving_post_adhyayan = 1 THEN 1
@@ -5096,4 +5098,32 @@ export async function
         error.errors || null,
     });
   }
+}
+
+/**
+ * GET /api/v1/admin/travel/credits
+ * Fetch members with travel credits or search any card by cardno/name/mobile.
+ */
+export async function fetchTravelCredits(req, res) {
+  const { search } = req.query;
+  req.log.info('fetch_travel_credits_start', { search });
+  const result = await fetchCategoryCredits('travel', search);
+  return res.status(200).json({
+    success: true,
+    ...result
+  });
+}
+
+/**
+ * GET /api/v1/admin/travel/credits/history?cardno=...
+ * Fetch complete travel credit ledger for a card.
+ */
+export async function fetchTravelCreditHistory(req, res) {
+  const { cardno } = req.query;
+  req.log.info('fetch_travel_credit_history_start', { cardno });
+  const data = await fetchCategoryCreditHistory('travel', cardno);
+  return res.status(200).json({
+    success: true,
+    data
+  });
 }
