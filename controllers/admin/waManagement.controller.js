@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { WaGroupJob, UtsavDb, ShibirDb, CardDb, UtsavBooking, ShibirBookingDb, WaSession, WaSessionKey } from '../../models/associations.js';
-import database from '../../config/database.js';
+import { WaGroupJob, UtsavDb, ShibirDb, CardDb, UtsavBooking, ShibirBookingDb, WaSession } from '../../models/associations.js';
 import moment from 'moment-timezone';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import { STATUS_CONFIRMED, STATUS_CASH_COMPLETED, ROOM_STATUS_CHECKEDIN } from '../../config/constants.js';

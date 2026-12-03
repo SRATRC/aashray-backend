@@ -552,6 +552,9 @@ setInterval(async () => {
   activeSocket = null;
   if (sockToClose) {
     try {
+      sockToClose.ev.removeAllListeners('creds.update');
+    } catch (e) {}
+    try {
       await sockToClose.logout();
     } catch (e) {
       try {

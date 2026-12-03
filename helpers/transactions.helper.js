@@ -1197,6 +1197,7 @@ export async function getCreditTransactionsByCard(cardno, category) {
         formatted.push({
           cardno: t.cardno,
           bookingid: t.bookingid,
+          category: actualCategory,
           razorpay_order_id: t.razorpay_order_id || null,
           date: t.createdAt,
           credited_amount: null,
@@ -1214,6 +1215,7 @@ export async function getCreditTransactionsByCard(cardno, category) {
         formatted.push({
           cardno: t.cardno,
           bookingid: t.bookingid,
+          category: actualCategory,
           razorpay_order_id: t.razorpay_order_id || null,
           date: t.updatedAt || t.createdAt,
           credited_amount: creditedAmount,
@@ -1228,6 +1230,7 @@ export async function getCreditTransactionsByCard(cardno, category) {
         formatted.push({
           cardno: t.cardno,
           bookingid: t.bookingid,
+          category: actualCategory,
           razorpay_order_id: t.razorpay_order_id || null,
           date: t.updatedAt || t.createdAt,
           credited_amount: creditedAmount,
@@ -1262,6 +1265,7 @@ export async function getCreditTransactionsByCard(cardno, category) {
         formatted.push({
           cardno: t.cardno,
           bookingid: t.bookingid,
+          category: actualCategory,
           razorpay_order_id: t.razorpay_order_id || null,
           date: t.createdAt,
           credited_amount: null,
@@ -1368,6 +1372,11 @@ export async function getCreditTransactionsByCard(cardno, category) {
             bookingType: 'Food',
             bookingid: String(b.id),
             date: b.date,
+            meals: {
+              breakfast: Boolean(b.breakfast),
+              lunch: Boolean(b.lunch),
+              dinner: Boolean(b.dinner)
+            },
             status: hasAnyMeal ? STATUS_CONFIRMED : STATUS_CANCELLED,
             cardno: b.cardno,
             bookedBy: b.bookedBy
@@ -1379,7 +1388,15 @@ export async function getCreditTransactionsByCard(cardno, category) {
     }
 
     for (const item of formatted) {
-      item.booking_details = (item.bookingid && bookingMap[String(item.bookingid)]) || null;
+      const details = (item.bookingid && bookingMap[String(item.bookingid)]) || null;
+      if (details && details.bookingType === 'Food' && details.meals && item.category in details.meals) {
+        item.booking_details = {
+          ...details,
+          status: details.meals[item.category] ? STATUS_CONFIRMED : STATUS_CANCELLED
+        };
+      } else {
+        item.booking_details = details;
+      }
     }
   }
 
