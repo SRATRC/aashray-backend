@@ -35,8 +35,6 @@ import {
   cancelPendingTopUps,
   toPaise,
   TOP_UP_MARK,
-  parseCredits,
-  getCreditTransactionsByCard,
   fetchCategoryCredits,
   fetchCategoryCreditHistory
 } from '../../helpers/transactions.helper.js';

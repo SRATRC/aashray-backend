@@ -1181,7 +1181,8 @@ export async function getCreditTransactionsByCard(cardno, category) {
       return actualCat === queryCat;
     };
 
-    if (t.status === STATUS_CREDITED && categoryMatch(actualCategory, category)) {
+    const creditCategory = actualCategory === TYPE_FLAT ? TYPE_ROOM : actualCategory;
+    if (t.status === STATUS_CREDITED && categoryMatch(creditCategory, category)) {
       const match = t.description?.match(/credits added:\s*(\d+)/i);
       const creditedAmount = match ? parseInt(match[1], 10) : Number(t.amount || 0);
       const discountUsed = Number(t.discount || 0);
@@ -1256,14 +1257,6 @@ export async function getCreditTransactionsByCard(cardno, category) {
         const amt = Number(t.amount) || 0;
         if (t.status === STATUS_PAYMENT_COMPLETED || t.status === STATUS_CASH_COMPLETED) {
           isPaid = true;
-        } else if (t.status === STATUS_CREDITED) {
-          const matchCredits = t.description?.match(/credits added:\s*(\d+)/i);
-          const creditedTotal = matchCredits ? parseInt(matchCredits[1], 10) : 0;
-          if (creditedTotal > (Number(t.discount) || 0)) {
-            isPaid = true;
-          } else {
-            isPaid = false;
-          }
         }
 
         formatted.push({
@@ -1298,79 +1291,97 @@ export async function getCreditTransactionsByCard(cardno, category) {
     item.remaining_credit = running;
   }
 
-  // Batch-fetch booking details for quick-view in admin ledger modals
+  // Batch-fetch booking details for quick-view in admin ledger modals (scoped by category)
   const bookingIds = [...new Set(formatted.map((f) => f.bookingid).filter(Boolean))];
   if (bookingIds.length > 0) {
     const bookingMap = {};
     try {
-      const [roomBookings, flatBookings, travelBookings, utsavBookings] = await Promise.all([
-        RoomBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
-        FlatBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
-        TravelDb.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => []),
-        UtsavBooking.findAll({ where: { bookingid: bookingIds }, raw: true }).catch(() => [])
-      ]);
-
-      for (const b of roomBookings) {
-        bookingMap[b.bookingid] = {
-          bookingType: 'Room',
-          bookingid: b.bookingid,
-          roomno: b.roomno,
-          roomtype: b.roomtype,
-          checkin: b.checkin,
-          checkout: b.checkout,
-          nights: b.nights,
-          status: b.status,
-          cardno: b.cardno,
-          bookedBy: b.bookedBy
-        };
-      }
-      for (const b of flatBookings) {
-        bookingMap[b.bookingid] = {
-          bookingType: 'Flat',
-          bookingid: b.bookingid,
-          roomno: b.flatno,
-          roomtype: 'Flat',
-          checkin: b.checkin,
-          checkout: b.checkout,
-          nights: b.nights,
-          status: b.status,
-          cardno: b.cardno,
-          bookedBy: b.bookedBy
-        };
-      }
-      for (const b of travelBookings) {
-        bookingMap[b.bookingid] = {
-          bookingType: 'Travel',
-          bookingid: b.bookingid,
-          date: b.date,
-          pickup_point: b.pickup_point,
-          drop_point: b.drop_point,
-          travel_type: b.type,
-          total_people: b.total_people,
-          status: b.status,
-          cardno: b.cardno,
-          bookedBy: b.bookedBy
-        };
-      }
-      for (const b of utsavBookings) {
-        bookingMap[b.bookingid] = {
-          bookingType: 'Utsav',
-          bookingid: b.bookingid,
-          utsavid: b.utsavid,
-          packageid: b.packageid,
-          arrival: b.arrival,
-          roomno: b.roomno,
-          status: b.status,
-          cardno: b.cardno,
-          bookedBy: b.bookedBy
-        };
+      if (category === TYPE_ROOM) {
+        const [roomBookings, flatBookings] = await Promise.all([
+          RoomBooking.findAll({ where: { bookingid: bookingIds }, raw: true }),
+          FlatBooking.findAll({ where: { bookingid: bookingIds }, raw: true })
+        ]);
+        for (const b of roomBookings) {
+          bookingMap[b.bookingid] = {
+            bookingType: 'Room',
+            bookingid: b.bookingid,
+            roomno: b.roomno,
+            roomtype: b.roomtype,
+            checkin: b.checkin,
+            checkout: b.checkout,
+            nights: b.nights,
+            status: b.status,
+            cardno: b.cardno,
+            bookedBy: b.bookedBy
+          };
+        }
+        for (const b of flatBookings) {
+          bookingMap[b.bookingid] = {
+            bookingType: 'Flat',
+            bookingid: b.bookingid,
+            roomno: b.flatno,
+            roomtype: 'Flat',
+            checkin: b.checkin,
+            checkout: b.checkout,
+            nights: b.nights,
+            status: b.status,
+            cardno: b.cardno,
+            bookedBy: b.bookedBy
+          };
+        }
+      } else if (category === TYPE_TRAVEL) {
+        const travelBookings = await TravelDb.findAll({ where: { bookingid: bookingIds }, raw: true });
+        for (const b of travelBookings) {
+          bookingMap[b.bookingid] = {
+            bookingType: 'Travel',
+            bookingid: b.bookingid,
+            date: b.date,
+            pickup_point: b.pickup_point,
+            drop_point: b.drop_point,
+            travel_type: b.type,
+            total_people: b.total_people,
+            status: b.status,
+            cardno: b.cardno,
+            bookedBy: b.bookedBy
+          };
+        }
+      } else if (category === TYPE_UTSAV) {
+        const utsavBookings = await UtsavBooking.findAll({ where: { bookingid: bookingIds }, raw: true });
+        for (const b of utsavBookings) {
+          bookingMap[b.bookingid] = {
+            bookingType: 'Utsav',
+            bookingid: b.bookingid,
+            utsavid: b.utsavid,
+            packageid: b.packageid,
+            arrival: b.arrival,
+            roomno: b.roomno,
+            status: b.status,
+            cardno: b.cardno,
+            bookedBy: b.bookedBy
+          };
+        }
+      } else if (category === 'food') {
+        const numericIds = bookingIds.filter((id) => /^\d+$/.test(String(id))).map(Number);
+        if (numericIds.length > 0) {
+          const foodBookings = await FoodDb.findAll({ where: { id: numericIds }, raw: true });
+          for (const b of foodBookings) {
+            bookingMap[String(b.id)] = {
+              bookingType: 'Food',
+              bookingid: String(b.id),
+              date: b.date,
+              status: 'confirmed',
+              cardno: b.cardno,
+              bookedBy: b.bookedBy
+            };
+          }
+        }
       }
     } catch (fetchErr) {
       logger.warn('Failed to batch fetch booking details for credit history', { error: fetchErr.message });
     }
 
     for (const item of formatted) {
-      item.booking_details = (item.bookingid && bookingMap[item.bookingid]) || null;
+      item.booking_details = (item.bookingid && bookingMap[String(item.bookingid)]) || null;
     }
   }
 
@@ -1384,6 +1395,9 @@ export async function getCreditTransactionsByCard(cardno, category) {
  * @param {string} search - optional query
  */
 export async function fetchCategoryCredits(category, search = '') {
+  if (![TYPE_ROOM, TYPE_TRAVEL, TYPE_UTSAV, 'food'].includes(category)) {
+    throw new ApiError(400, 'Invalid credit category');
+  }
   const cleanSearch = search ? String(search).trim() : '';
 
   if (cleanSearch) {
