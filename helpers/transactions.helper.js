@@ -1458,35 +1458,74 @@ export async function fetchCategoryCredits(category, search = '') {
     };
   }
 
-  // Load all members holding active credit for this category
-  const cardholders = await database.query(
+  // Load all members holding active credit OR having credit history for this category
+  const txCategories =
+    category === TYPE_ROOM
+      ? [TYPE_ROOM, TYPE_FLAT]
+      : category === 'food'
+        ? ['breakfast', 'lunch', 'dinner']
+        : [category];
+
+  const historyRows = await database.query(
     `
-    SELECT
-      cardno,
-      issuedto,
-      mobno,
-      email,
-      center,
-      res_status,
-      credits
-    FROM card_db
-    WHERE credits IS NOT NULL
-      AND TRIM(credits) != ''
-      AND credits != '{}'
-      AND JSON_EXTRACT(credits, '$.${category}') > 0
-    ORDER BY issuedto ASC
+    SELECT DISTINCT cardno
+    FROM transactions
+    WHERE category IN (:txCategories)
+      AND (
+        status = :statusCredited
+        OR (status = :statusCompleted AND discount > 0 AND description LIKE '%credits used:%')
+        OR (status = :statusCancelled AND category IN (:travelUtsav) AND discount > 0 AND description LIKE '%credits used:%')
+      )
     `,
     {
+      replacements: {
+        txCategories,
+        statusCredited: STATUS_CREDITED,
+        statusCompleted: STATUS_PAYMENT_COMPLETED,
+        statusCancelled: STATUS_CANCELLED,
+        travelUtsav: [TYPE_TRAVEL, TYPE_UTSAV]
+      },
+      type: QueryTypes.SELECT,
+      raw: true
+    }
+  );
+  const historyCardnos = historyRows.map((r) => r.cardno).filter(Boolean);
+
+  const activeCondition = `
+    credits IS NOT NULL
+    AND TRIM(credits) != ''
+    AND credits != '{}'
+    AND JSON_EXTRACT(credits, '$.${category}') > 0
+  `;
+
+  const cardholders = await database.query(
+    historyCardnos.length > 0
+      ? `
+        SELECT cardno, issuedto, mobno, email, center, res_status, credits
+        FROM card_db
+        WHERE (${activeCondition}) OR cardno IN (:historyCardnos)
+        ORDER BY issuedto ASC
+      `
+      : `
+        SELECT cardno, issuedto, mobno, email, center, res_status, credits
+        FROM card_db
+        WHERE ${activeCondition}
+        ORDER BY issuedto ASC
+      `,
+    {
+      replacements: { historyCardnos },
       type: QueryTypes.SELECT,
       raw: true
     }
   );
 
   let totalCreditsAmount = 0;
+  let activeMembersCount = 0;
   const formatted = cardholders.map((c) => {
     const parsed = parseCredits(c.credits);
     const creditVal = parsed[category] || 0;
     totalCreditsAmount += creditVal;
+    if (creditVal > 0) activeMembersCount++;
     return {
       cardno: c.cardno,
       issuedto: c.issuedto,
@@ -1502,7 +1541,8 @@ export async function fetchCategoryCredits(category, search = '') {
   return {
     data: formatted,
     summary: {
-      totalMembers: formatted.length,
+      totalMembers: activeMembersCount,
+      totalHistoryMembers: formatted.length,
       totalCreditsAmount
     }
   };
