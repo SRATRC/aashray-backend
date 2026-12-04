@@ -25,6 +25,7 @@ const FILE_NAMES = new Set([
   '.netrc', '.npmrc', '.pgpass', '.my.cnf', '.mylogin.cnf', '.git-credentials', '.htpasswd',
   'dump.pm2', 'dump.pm2.bak', // every PM2 process's full environment
   'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519',
+  'private_key.json', // Let's Encrypt account key: it can revoke or issue the site's certificates
 ]);
 const FILE_RE = /^\.env(\..+)?$|^\..*_history$|^ssh_host_.*_key$|\.(pem|key|p12|pfx|ppk|jks|keystore)$/i;
 const VISIBLE_FILES = new Set(['.env.example']);
@@ -34,7 +35,9 @@ const PRUNE = new Set(['node_modules', '.git', '.cache', '.npm', '.nvm']);
 const PRUNE_PATHS = new Set(['/etc/ssl/certs', '/etc/ca-certificates']); // public certificates
 const MAX_DEPTH = 12;
 // A token in a remote URL, or the login the Actions runner keeps in the checkout during a deploy.
-const GIT_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^@\s]+@|extraheader/i;
+// Any user part in an http(s) URL counts: `https://<token>@host` has no password part.
+const GIT_CREDENTIAL_RE = /https?:\/\/[^/\s@]+@|extraheader/i;
+const GIT_CONFIG_NAMES = new Set(['.gitconfig', 'config.worktree']);
 const MAX_HIDDEN = 1500;
 const CACHE_MS = 60_000;
 const DB_WAIT_MS = 3000;
@@ -55,6 +58,7 @@ function walk(dir, depth, out) {
       else if (!PRUNE.has(entry.name) && !PRUNE_PATHS.has(full) && depth < MAX_DEPTH) walk(full, depth + 1, out);
     } else if (entry.isFile()) {
       if (secretName) out.add(full);
+      else if (GIT_CONFIG_NAMES.has(entry.name)) hideIfGitLogin(full, out);
     } else if (entry.isSymbolicLink() && (secretName || DIR_NAMES.has(entry.name))) {
       // The secret may live in a folder this walk never visits. Cover what the link points
       // to: that mount also covers the link, and every other link to the same file.
@@ -63,11 +67,22 @@ function walk(dir, depth, out) {
   }
 }
 
-function hideGitLogin(gitDir, out) {
-  const config = path.join(gitDir, 'config');
+function hideIfGitLogin(file, out) {
   try {
-    if (GIT_CREDENTIAL_RE.test(fs.readFileSync(config, 'utf8'))) out.add(config);
-  } catch { /* no config file */ }
+    if (GIT_CREDENTIAL_RE.test(fs.readFileSync(file, 'utf8'))) out.add(file);
+  } catch { /* no such file */ }
+}
+
+// The walk does not go into .git, so its config files are checked here: the repository's
+// own, and one for each extra worktree.
+function hideGitLogin(gitDir, out) {
+  hideIfGitLogin(path.join(gitDir, 'config'), out);
+  hideIfGitLogin(path.join(gitDir, 'config.worktree'), out);
+  try {
+    for (const name of fs.readdirSync(path.join(gitDir, 'worktrees'))) {
+      hideIfGitLogin(path.join(gitDir, 'worktrees', name, 'config.worktree'), out);
+    }
+  } catch { /* no extra worktrees */ }
 }
 
 // mysqld works from its data folder, wherever the config or a command-line flag put it.
@@ -178,6 +193,7 @@ export async function hiddenPaths(executeQuery) {
   for (const sock of ['rpc.sock', 'pub.sock', 'interactor.sock']) found.add(path.join(PM2_HOME, sock));
   // The env file may sit outside every folder the walk visits, under any name.
   try { found.add(fs.realpathSync(ENV_FILE)); } catch { /* no env file */ }
+  hideIfGitLogin('/etc/gitconfig', found);
   for (const root of new Set([...WALK_ROOTS, APP_DIR, PM2_HOME])) walk(root, 0, found);
 
   // Drop what is missing, and anything inside a folder that is hidden already.

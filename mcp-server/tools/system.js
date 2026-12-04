@@ -183,7 +183,8 @@ const getServerHealth = {
       const cpus = os.cpus().length;
       const [load1, load5, load15] = os.loadavg().map((n) => Math.round(n * 100) / 100);
       const logDirs = (await Promise.all([dirSize(LOG_DIR), dirSize(path.join(PM2_HOME, 'logs'))])).filter(Boolean);
-      const mysql = await Promise.all(mysqlDirs.map(mysqlFolder));
+      // One folder this process cannot read (not root, or just removed) must not hide the rest.
+      const mysql = await Promise.all(mysqlDirs.map((dir) => mysqlFolder(dir).catch((err) => ({ dir, error: err.code || err.message }))));
 
       const warnings = [];
       for (const d of disks) {

@@ -21,9 +21,9 @@
 #
 # The pid namespace is NOT replaced, on purpose: `ps` and `top` must see the host.
 #
-# Setup fails closed: if any step fails, the command does not run (exit 97). The last
-# setup step prints $RO_READY on standard error; without that line the caller treats the
-# run as "did not start", whatever the exit code.
+# Setup fails closed: if any step fails, the command does not run (exit 97). After the
+# privilege drop the script prints $RO_READY on standard error; without that line the
+# caller treats the run as "did not start", whatever the exit code.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -41,9 +41,10 @@ CMD=$(printf '%s' "$CMD_B64" | base64 -d) || die 'the command is not valid base6
 [ -n "$CMD" ] || die 'the command is empty'
 mapfile -t HIDE
 
-# One line per mount: filesystem type, mount options, mount point.
+# One line per mount: filesystem type, mount options, filesystem options, root inside the
+# filesystem, mount point. No field holds a space: the kernel writes one as \040.
 mount_table() {
-  awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { print $(i + 1), $6, $5; break } }' /proc/self/mountinfo
+  awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { print $(i + 1), $6, $(i + 3), $4, $5; break } }' /proc/self/mountinfo
 }
 
 # Read both lists before /dev changes.
@@ -60,12 +61,13 @@ is_kernel_fs() {
   esac
 }
 
-# 1. Read-only everywhere.
+# 1. Read-only everywhere, and no device files: a device node outside /dev (in a chroot or
+# a container image) would give the raw disk to a command that can read any file.
 for entry in "${MOUNTS[@]}"; do
   fstype=${entry%% *}
   mountpoint=$(printf '%b' "${entry##* }")
   case $mountpoint in /dev | /dev/*) continue ;; esac # replaced below
-  if ! mount -o remount,bind,ro "$mountpoint" 2>/dev/null; then
+  if ! mount -o remount,bind,ro,nodev "$mountpoint" 2>/dev/null; then
     is_kernel_fs "$fstype" || die "cannot make $mountpoint read-only"
   fi
 done
@@ -98,24 +100,40 @@ for target in "${HIDE[@]}" "${CHANNELS[@]}"; do
   [ -n "$target" ] && hide "$target"
 done
 
-# Check the result, not the steps: nothing outside the kernel's own filesystems may be writable.
-dev_options=
-while read -r fstype options mountpoint; do
-  case $mountpoint in
-    /dev/*) continue ;; # under the old /dev, out of reach
-    /dev) dev_options=$options; continue ;; # the old /dev is listed first; the last entry is the one in use
-  esac
-  case ",$options," in *,ro,*) continue ;; esac
-  is_kernel_fs "$fstype" || die "$(printf '%b' "$mountpoint") is still writable"
+# Check the result, not the steps: nothing outside the kernel's own filesystems may be
+# writable or serve device files. Where mounts are stacked on one path, only the last one
+# listed is in use; the ones below it cannot be reached.
+declare -A IN_USE
+while read -r fstype options fs_options root mountpoint; do
+  IN_USE[$mountpoint]="$fstype $options $fs_options $root"
 done < <(mount_table)
-case ",$dev_options," in *,ro,*) ;; *) die '/dev is still writable' ;; esac
+set -f
+for mountpoint in "${!IN_USE[@]}"; do
+  case $mountpoint in /dev/*) continue ;; esac # under the old /dev, out of reach
+  # shellcheck disable=SC2086
+  set -- ${IN_USE[$mountpoint]}
+  fstype=$1 options=$2 fs_options=$3 root=$4
+  name=$(printf '%b' "$mountpoint")
+  case ",$options,$fs_options," in
+    *,ro,*) ;;
+    *) is_kernel_fs "$fstype" || die "$name is still writable" ;;
+  esac
+  # Our own /dev, and the /dev/null that covers a hidden file, must keep their device.
+  if [ "$mountpoint" = /dev ] || [ "$root" = /null ]; then continue; fi
+  case ",$options," in
+    *,nodev,*) ;;
+    *) is_kernel_fs "$fstype" || die "$name still serves device files" ;;
+  esac
+done
+set +f
 
 # 5 and 6. Drop to the unprivileged user and run. systemd kills whatever the command
 # leaves behind when the service stops.
 # The outer bash turns "killed by a signal" into an exit code (137 for the memory limit):
 # `timeout` alone would die by the same signal and the caller would see only a failure.
+# The ready line is the first thing the unprivileged shell prints: a failed privilege drop
+# never reaches it, so the caller reports "did not start".
 exec < /dev/null
-echo "$READY" >&2
 exec setpriv \
   --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups \
   --inh-caps=-all,+dac_read_search \
@@ -124,4 +142,4 @@ exec setpriv \
   --no-new-privs \
   -- env -u RO_TIMEOUT -u RO_UID -u RO_GID -u RO_READY \
   nice -n 10 ionice -c 3 prlimit --fsize=0 --core=0 --nproc=256 \
-  -- bash -c 'timeout --kill-after=2 "$0" bash -c "$1"; exit $?' "$TIMEOUT" "$CMD"
+  -- bash -c 'echo "$2" >&2; timeout --kill-after=2 "$0" bash -c "$1"; exit $?' "$TIMEOUT" "$CMD" "$READY"

@@ -1,12 +1,12 @@
-import { execFile, spawn } from 'child_process';
+import { execFile, execFileSync, spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { APP_DIR, SANDBOX_UID } from '../config.js';
-import { QR_MARKER, cap, collectSecretValues, redactLogLine } from '../redact.js';
+import { QR_MARKER, cap, redactLogLine } from '../redact.js';
 import { hiddenPaths } from '../sandbox/hidden.js';
+import { knownSecrets } from '../secrets.js';
 import { executeQuery } from './database.js';
-import { readPm2Processes } from './processes.js';
 import { errorResult } from './result.js';
 
 const SCRIPT = fileURLToPath(new URL('../sandbox/ro-exec.sh', import.meta.url));
@@ -22,6 +22,7 @@ const HIDDEN_SHOWN = 25;
 const MAX_IN_TOOL = 4; // one running, three waiting
 const MEMORY_LIMIT = '512M';
 const TASK_LIMIT = 128;
+const STOP_WAIT_MS = 10_000;
 
 // The service manager, not this process, holds the limits. One heavy command must not
 // take the memory the database needs, and whatever it leaves behind dies with the service.
@@ -31,31 +32,38 @@ const serviceProperties = (timeoutS, cwd) => [
   `MemoryMax=${MEMORY_LIMIT}`, 'MemorySwapMax=0', `TasksMax=${TASK_LIMIT}`, 'CPUWeight=20', 'IOWeight=20',
   'OOMPolicy=continue', 'KillSignal=SIGKILL', `RuntimeMaxSec=${timeoutS + 5}`,
   'SystemCallFilter=~open_by_handle_at flock socket io_uring_setup', 'SystemCallErrorNumber=EPERM',
+  'SystemCallArchitectures=native', // no second system call table (32-bit) to go around the filter
   `WorkingDirectory=${cwd}`,
 ];
 
 const clamp = (value, fallback, min, max) => Math.min(Math.max(min, parseInt(value, 10) || fallback), max);
 
+// `getent` asks every account source the server uses, not only /etc/passwd. Exit 2: no such id.
 function userIdHasAccount() {
   try {
-    return fs.readFileSync('/etc/passwd', 'utf8').split('\n').some((line) => Number(line.split(':')[2]) === SANDBOX_UID);
-  } catch {
-    return false;
+    execFileSync('getent', ['passwd', String(SANDBOX_UID)], { stdio: 'ignore', timeout: 5000 });
+    return true;
+  } catch (err) {
+    if (err.status === 2) return false;
+    throw new Error(`Cannot check whether user id ${SANDBOX_UID} is free: ${err.message}`);
   }
 }
 
+// The Uid line holds the real, effective, saved and filesystem ids. The owner of /proc/<pid>
+// is not enough: a process that turned off memory dumps shows there as root.
 function userIdHasProcess() {
-  try {
-    return fs.readdirSync('/proc').some((name) => {
-      try {
-        return /^\d+$/.test(name) && fs.statSync(`/proc/${name}`).uid === SANDBOX_UID;
-      } catch {
-        return false; // exited while we looked
-      }
-    });
-  } catch {
-    return false;
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    let status;
+    try {
+      status = fs.readFileSync(`/proc/${name}/status`, 'utf8');
+    } catch {
+      continue; // exited while we looked
+    }
+    const ids = status.match(/^Uid:\s+(.+)$/m)?.[1].split(/\s+/).map(Number) ?? [];
+    if (ids.includes(SANDBOX_UID)) return true;
   }
+  return false;
 }
 
 // The sandbox user id must belong to nobody else: the command may signal processes of its own user.
@@ -74,7 +82,7 @@ function runSandboxed(command, timeoutS, hidden) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const cwd = fs.existsSync(APP_DIR) ? APP_DIR : '/';
-    const unit = `aashray-mcp-readonly-${process.pid}-${++runCount}`;
+    const unit = `aashray-mcp-readonly-${++runCount}-${crypto.randomBytes(4).toString('hex')}`;
     const ready = `sandbox-ready-${crypto.randomBytes(8).toString('hex')}`;
     // The command's whole environment. Never this process's: it holds the secrets the sandbox hides.
     const env = {
@@ -104,8 +112,9 @@ function runSandboxed(command, timeoutS, hidden) {
       [
         '--pipe', '--wait', '--collect', '--quiet', `--unit=${unit}`,
         ...serviceProperties(timeoutS, cwd).flatMap((property) => ['-p', property]),
-        ...Object.entries(env).map(([key, value]) => `--setenv=${key}=${value}`),
-        '--', 'unshare', '--mount', '--net', '--ipc', '--propagation', 'private', '--', 'bash', SCRIPT,
+        // `env -i` first: systemd would add its manager-wide environment, which this tool does not control.
+        '--', 'env', '-i', ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
+        'unshare', '--mount', '--net', '--ipc', '--propagation', 'private', '--', 'bash', SCRIPT,
       ],
       { cwd: '/', env: { PATH: env.PATH }, stdio: ['pipe', 'pipe', 'pipe'] },
     );
@@ -117,7 +126,11 @@ function runSandboxed(command, timeoutS, hidden) {
     let overflow = false;
     let stoppedByUs = false;
     // Killing systemd-run would leave the service running: stop the service itself.
-    const stop = () => execFile('systemctl', ['stop', `${unit}.service`], () => {});
+    // If systemd does not answer either, give up on the launcher so the queue moves on.
+    const stop = () => {
+      execFile('systemctl', ['stop', `${unit}.service`], { timeout: STOP_WAIT_MS }, () => {});
+      setTimeout(() => child.kill('SIGKILL'), STOP_WAIT_MS).unref();
+    };
     const hardStop = setTimeout(() => { stoppedByUs = true; stop(); }, (timeoutS + 8) * 1000);
 
     for (const stream of ['stdout', 'stderr']) {
@@ -140,18 +153,21 @@ function runSandboxed(command, timeoutS, hidden) {
     child.on('close', (code, signal) => {
       clearTimeout(hardStop);
       const durationMs = Date.now() - started;
-      // The script prints the ready line last, after every setup check passed.
-      const [first, ...rest] = Buffer.concat(chunks.stderr).toString('utf8').split('\n');
-      const ran = first === ready;
+      // The script prints the ready line as its last setup step, after the privilege drop.
+      // Lines before it are setup noise; lines after it are the command's own.
+      const lines = Buffer.concat(chunks.stderr).toString('utf8').split('\n');
+      const at = lines.indexOf(ready);
+      const ran = at !== -1;
       resolve({
         ran,
         code,
         signal,
         overflow,
-        timedOut: stoppedByUs || code === TIMED_OUT || (code !== 0 && durationMs >= timeoutS * 1000),
+        // 137 past the limit: `timeout` had to use SIGKILL. Any other exit code is the command's own.
+        timedOut: stoppedByUs || code === TIMED_OUT || (code === KILLED && durationMs >= timeoutS * 1000),
         durationMs,
         stdout: Buffer.concat(chunks.stdout).toString('utf8'),
-        stderr: ran ? rest.join('\n') : [first, ...rest].join('\n'),
+        stderr: (ran ? lines.slice(at + 1) : lines).join('\n'),
       });
     });
   });
@@ -211,8 +227,7 @@ const runReadonlyCommand = {
           throw new Error(`A process already runs as user id ${SANDBOX_UID}. The command could signal it, so nothing was run. Set MCP_SANDBOX_UID to an id that nothing uses.`);
         }
         const hidden = await hiddenPaths(executeQuery);
-        const processes = await readPm2Processes().catch(() => []);
-        const secrets = collectSecretValues(processes);
+        const secrets = await knownSecrets();
 
         const run = await runSandboxed(command, timeoutS, hidden);
         const stderr = redact(run.stderr, secrets);

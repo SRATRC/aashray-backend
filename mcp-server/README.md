@@ -247,28 +247,32 @@ These read the production server's own state. They take no write actions.
 
 | Protection | How |
 |---|---|
-| No file change | Each filesystem is read-only in a private mount namespace. |
+| No file change | Each disk and memory filesystem is read-only in a private mount namespace. The kernel's own filesystems, such as `/proc`, keep their normal permissions, and the command has no right to write there. |
 | No rights | The command runs as user id `MCP_SANDBOX_UID` with one capability: read any file. It cannot get more. |
 | No signal to other processes | No account, file or process uses that user id. If a process does, the tool runs nothing. |
-| No raw disk or memory | `/dev` holds only `null`, `zero`, `full`, `random` and `urandom`. |
+| No raw disk or memory | `/dev` holds only `null`, `zero`, `full`, `random` and `urandom`. Each other filesystem refuses device files. |
 | No network | The network namespace is empty. AWS instance metadata is out of reach. |
 | No local sockets or pipes | Each unix socket and named pipe below `/run` and `/tmp` is covered, the D-Bus system bus included. The command also cannot create a socket. It cannot ask systemd, journald or another service to do something. |
-| No way past a cover | The service refuses three system calls: open a file by its handle, create a socket, and lock a file with `flock`. |
-| No resource grab | 512 MB of memory and 128 processes for each run, with low CPU and disk priority. The kernel kills a command over the memory limit (exit 137). |
-| No secret files | [sandbox/hidden.js](sandbox/hidden.js) lists them. They read as empty. |
-| No secret values in output | The output passes through the same secret removal as the console logs. |
+| No way past a cover | The service refuses four system calls: open a file by its handle, create a socket, lock a file with `flock`, and `io_uring_setup`. It allows the native system call table only. |
+| No resource grab | 512 MB of memory and 128 processes for each run, with low CPU and disk priority. The kernel kills the largest process of a run that goes over the memory limit. The usual result is exit 137. |
+| Known secret files hidden | [sandbox/hidden.js](sandbox/hidden.js) finds them by name and place. They read as empty. |
+| Known secret values removed | The output passes through the same secret removal as the console logs. |
 
-Hidden files and folders: env files (not `.env.example`) and the file in `MCP_ENV_FILE`, private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, a git config that holds a token, password files, crash dumps, swap files, and each MySQL data folder. A link with a secret name hides the file it points to. The result lists the hidden paths.
+Hidden files and folders: env files (not `.env.example`) and the file in `MCP_ENV_FILE`, private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, a git config that holds a token (repository, worktree, user and system config), the Let's Encrypt account key, password files, crash dumps, swap files, and each MySQL data folder. A link with a secret name hides the file it points to. The result lists the first 25 hidden paths. It does not list the covered sockets and pipes.
 
-- The command starts in the deployed checkout with an empty environment. It gets none of the server's settings.
+- The command starts in the deployed checkout with a small fixed environment: `PATH`, `HOME`, the locale, and settings for `git` and pagers. It gets none of the server's settings and none of systemd's.
 - Calls run one at a time. One call runs and three can wait; the tool refuses more. When a run ends, systemd kills each process it left behind.
 - The tool stops a command that prints more than 4 MB.
 - Setup fails closed. The sandbox script checks the final mount table, not only its own steps. If a check fails, the command does not run and the tool returns an error.
-- The command and the hidden paths go to the script on standard input. They are not in an argument or an environment variable.
+- The command and the hidden paths go to the root script on standard input. They are not in a systemd argument or an environment variable. Inside the sandbox, `bash` gets the command as one argument.
 - The tool needs Linux, root, systemd, and `unshare` and `setpriv` from `util-linux`. In other conditions it returns an error and runs nothing.
 - Not available: `sudo`, PM2 commands, the MySQL client, `systemctl` (use `journalctl -u <unit>` and the unit files), `dmesg` (use `journalctl -k`), network tools, and `flock`.
-- Each output line has a limit of 2000 characters. `maxChars` limits the full output.
-- A read lock taken with `fcntl` is possible. It ends with the run.
+- Each output line has a limit of 2000 characters. `maxChars` limits standard output. Standard error has its own limit of 4000 characters.
+- The status `stopped (timeout)` means exit 124 from `timeout`. A command that exits with 124 itself gets the same status.
+- A lock taken with `fcntl` is possible. It can delay a host process that needs the same file. It ends with the run.
+- A named pipe outside `/run` and `/tmp` is readable. A read takes data that a host reader expected.
+- The secret file list is not complete by design, because the tool allows broad reads. A credential with an unexpected name, in a folder the scan skips (`node_modules`, `.cache`), or with a second hard link stays readable.
+- If two mounts sit on one path, the check uses the top one. A mount hidden below a later mount on a parent path makes the tool refuse each command.
 - A secret in the arguments of a running process is visible in `ps` unless it is a known secret value.
 - `git` works from the checkout root only.
 - A new env file or key stays visible for at most 60 seconds, until the hidden list refreshes.
@@ -376,6 +380,7 @@ mcp-server/
 ├── auth.js           Bearer token middleware. Applied to all routes.
 ├── config.js         Single source of truth for all env vars.
 ├── redact.js         Secret and WhatsApp QR redaction for log lines and env values.
+├── secrets.js        The list of known secret values, shared by the command output and the call record.
 ├── package.json      Separate package — own dependencies, own node_modules.
 ├── tools/
     ├── logs.js       Log reading tools. Streams files with readline + zlib. Cleans up file descriptors on error.

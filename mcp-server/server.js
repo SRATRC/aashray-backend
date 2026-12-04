@@ -14,7 +14,8 @@ import { systemTools } from './tools/system.js';
 import { shellTools } from './tools/shell.js';
 import { SCHEMA_RESOURCE_URI, buildSchemaResource } from './resources/schema.js';
 import logger from './logger.js';
-import { collectSecretValues, redactText } from './redact.js';
+import { redactText } from './redact.js';
+import { knownSecrets } from './secrets.js';
 
 export const allTools = [...logTools, ...dbTools, ...processTools, ...systemTools, ...shellTools];
 const toolMap = new Map(allTools.map(t => [t.name, t]));
@@ -50,7 +51,7 @@ export function createServer() {
     // A caller can paste a secret into a command or a query, so the record is cleaned first.
     let audited;
     try {
-      audited = redactText(JSON.stringify(args), collectSecretValues(), AUDIT_ARGS_LEN);
+      audited = redactText(JSON.stringify(args), await knownSecrets(), AUDIT_ARGS_LEN);
     } catch {
       audited = '[arguments not recorded]';
     }
