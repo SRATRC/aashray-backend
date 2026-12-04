@@ -152,6 +152,12 @@ function capTrailingLimit(sql) {
   return sql.slice(0, match.index) + replacement;
 }
 
+// The WhatsApp login session lives in these tables. Whoever holds it can send messages as
+// the centre, so reading it is not "read-only". This check stops a query that names the
+// tables; it is a guard against accidents, not against someone who hides the name.
+const SESSION_TABLES_RE = /wa_session/i;
+const SESSION_TABLES_ERROR = 'The wa_sessions and wa_session_keys tables hold the WhatsApp login session and are not readable through this server.';
+
 const queryDb = {
   name: 'query_db',
   description:
@@ -168,6 +174,7 @@ const queryDb = {
     required: ['sql'],
   },
   handler: async ({ sql }) => {
+    if (SESSION_TABLES_RE.test(sql)) return errorResult(new Error(SESSION_TABLES_ERROR));
     const trimmed = sql.trim().replace(/;+$/, '');
     const normalised = trimmed.toUpperCase();
 
@@ -253,6 +260,8 @@ const getTableSample = {
         ],
       };
     }
+
+    if (SESSION_TABLES_RE.test(table)) return errorResult(new Error(SESSION_TABLES_ERROR));
 
     const rowLimit = Math.min(Math.max(1, parseInt(limit, 10) || 10), 50);
 
