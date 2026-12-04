@@ -38,11 +38,24 @@ router.get(
   CatchAsync(getGroupReconciliation)
 );
 
+// Connection Status (Allowed for Read-Only roles as well)
+router.get(
+  '/status',
+  authorizeRoles(
+    ROLE_SUPER_ADMIN,
+    ROLE_UTSAV_ADMIN,
+    ROLE_ADHYAYAN_ADMIN,
+    ROLE_OFFICE_ADMIN,
+    ROLE_ADHYAYAN_READ_ONLY,
+    ROLE_UTSAV_READ_ONLY
+  ),
+  CatchAsync(getWhatsAppStatus)
+);
+
 // Full Admin Operations
 router.use(authorizeRoles(ROLE_SUPER_ADMIN, ROLE_UTSAV_ADMIN, ROLE_ADHYAYAN_ADMIN, ROLE_OFFICE_ADMIN));
 
-// Connection Status & QR Code
-router.get('/status', CatchAsync(getWhatsAppStatus));
+// QR Code & Session Reset
 router.get('/qr', CatchAsync(getWhatsAppQr));
 router.post('/reset', authorizeRoles(ROLE_SUPER_ADMIN), CatchAsync(resetWhatsAppSession));
 

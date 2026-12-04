@@ -17,6 +17,7 @@ import {
   FEEDBACK_ELIGIBILITY_HOUR,
   RESEARCH_CENTRE,
   STATUS_DELETED,
+  STATUS_RESIDENT,
   EXCLUDED_ATTENDANCE_SPEAKER_PATTERN,
   EXCLUDED_ATTENDANCE_SPEAKER_SUBSTRING
 } from '../config/constants.js';
@@ -866,6 +867,8 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
       DATE_FORMAT(s.end_date, '%Y-%m-%d') AS end_date,
       DATEDIFF(s.end_date, s.start_date) + 1 AS no_of_days,
       COALESCE(part.total_registered, 0) AS total_registered,
+      COALESCE(part.total_registered_pr, 0) AS total_registered_pr,
+      COALESCE(part.total_registered_non_pr, 0) AS total_registered_non_pr,
 
       -- Regular Sessions Stats
       CASE 
@@ -958,6 +961,8 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
       SELECT 
         p.shibir_id,
         COUNT(*) AS total_registered,
+        SUM(CASE WHEN UPPER(TRIM(COALESCE(p.res_status, ''))) = :statusResident THEN 1 ELSE 0 END) AS total_registered_pr,
+        SUM(CASE WHEN UPPER(TRIM(COALESCE(p.res_status, ''))) != :statusResident THEN 1 ELSE 0 END) AS total_registered_non_pr,
         SUM(CASE WHEN p.reg_att = p.reg_eff AND p.reg_eff > 0 THEN 1 ELSE 0 END) AS reg_attended,
         SUM(CASE WHEN p.reg_att > 0 AND p.reg_att < p.reg_eff THEN 1 ELSE 0 END) AS reg_partial,
         SUM(CASE WHEN p.reg_att = 0 THEN 1 ELSE 0 END) AS reg_absent,
@@ -973,6 +978,7 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
         SELECT 
           b.shibir_id,
           b.bookingid,
+          c.res_status,
           CASE 
             WHEN COALESCE(c_sub.cond_reg, 0) > 0 THEN c_sub.cond_reg
             ELSE COALESCE(ses_sub.conf_reg, 0)
@@ -991,6 +997,7 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
           END AS comb_eff,
           COUNT(DISTINCT CASE WHEN r.attended = 1 THEN ses.session_number END) AS comb_att
         FROM shibir_booking_db b
+        LEFT JOIN card_db c ON c.cardno = b.cardno
         LEFT JOIN shibir_sessions ses ON ses.shibir_id = b.shibir_id
         LEFT JOIN (
           SELECT 
@@ -1017,7 +1024,7 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
           ON r.bookingid = b.bookingid 
           AND r.session_number = ses.session_number
         WHERE b.shibir_id IN (:shibirIds) AND b.status = :statusConfirmed
-        GROUP BY b.shibir_id, b.bookingid, c_sub.cond_comb, c_sub.cond_reg, c_sub.cond_mv, ses_sub.conf_comb, ses_sub.conf_reg, ses_sub.conf_mv
+        GROUP BY b.shibir_id, b.bookingid, c.res_status, c_sub.cond_comb, c_sub.cond_reg, c_sub.cond_mv, ses_sub.conf_comb, ses_sub.conf_reg, ses_sub.conf_mv
       ) p
       GROUP BY p.shibir_id
     ) part ON part.shibir_id = s.id
@@ -1028,7 +1035,8 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
   const results = await database.query(query, {
     replacements: {
       shibirIds,
-      statusConfirmed: STATUS_CONFIRMED
+      statusConfirmed: STATUS_CONFIRMED,
+      statusResident: STATUS_RESIDENT
     },
     type: Sequelize.QueryTypes.SELECT
   });
@@ -1061,6 +1069,8 @@ export async function getPastAdhyayanAttendanceSummary({ startDate, endDate, loc
       end_date: row.end_date,
       no_of_days: Number(row.no_of_days),
       total_registered: Number(row.total_registered),
+      total_registered_pr: Number(row.total_registered_pr),
+      total_registered_non_pr: Number(row.total_registered_non_pr),
 
       // Legacy root properties (matches regular mode for full backward compatibility)
       total_regular_sessions: regSessions,
