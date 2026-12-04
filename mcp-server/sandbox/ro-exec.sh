@@ -64,12 +64,20 @@ is_kernel_fs() {
 # 1. Read-only everywhere, and no device files: a device node outside /dev (in a chroot or
 # a container image) would give the raw disk to a command that can read any file. A bind
 # remount replaces the whole flag list, so nosuid is named too and stays on.
+#
+# A remount that fails does not stop the setup here. Some mounts refuse it and are safe as
+# they are (a snap package is a read-only image), and some cannot be reached by their path.
+# The check after step 4 decides, from the mount table, whether the result is safe. The
+# error is kept so that a refusal can say why. The second try tells `mount` not to add the
+# options it finds in the mount table, which some filesystems reject on a remount.
+declare -A REMOUNT_ERROR
 for entry in "${MOUNTS[@]}"; do
-  fstype=${entry%% *}
-  mountpoint=$(printf '%b' "${entry##* }")
+  raw=${entry##* }
+  mountpoint=$(printf '%b' "$raw")
   case $mountpoint in /dev | /dev/*) continue ;; esac # replaced below
-  if ! mount -o remount,bind,ro,nodev,nosuid "$mountpoint" 2>/dev/null; then
-    is_kernel_fs "$fstype" || die "cannot make $mountpoint read-only"
+  if ! error=$(mount -o remount,bind,ro,nodev,nosuid "$mountpoint" 2>&1) \
+    && ! error=$(mount --options-mode ignore -o remount,bind,ro,nodev,nosuid "$mountpoint" 2>&1); then
+    REMOUNT_ERROR[$raw]=${error//$'\n'/ }
   fi
 done
 
@@ -92,9 +100,9 @@ hide() {
   local target=$1
   [ -e "$target" ] || return 0
   if [ -d "$target" ]; then
-    mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=555 tmpfs "$target" || die "cannot hide $target"
+    error=$(mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=555 tmpfs "$target" 2>&1) || die "cannot hide $target: $error"
   else
-    mount --bind /dev/null "$target" || die "cannot hide $target"
+    error=$(mount --bind /dev/null "$target" 2>&1) || die "cannot hide $target: $error"
   fi
 }
 for target in "${HIDE[@]}" "${CHANNELS[@]}"; do
@@ -108,25 +116,33 @@ declare -A IN_USE
 while read -r fstype options fs_options root mountpoint; do
   IN_USE[$mountpoint]="$fstype $options $fs_options $root"
 done < <(mount_table)
+UNSAFE=()
+unsafe() { # mount point, what is wrong
+  UNSAFE+=("$(printf '%b' "$1") ($fstype, $options) $2${REMOUNT_ERROR[$1]:+; remount said: ${REMOUNT_ERROR[$1]}}")
+}
 set -f
 for mountpoint in "${!IN_USE[@]}"; do
   case $mountpoint in /dev/*) continue ;; esac # under the old /dev, out of reach
   # shellcheck disable=SC2086
   set -- ${IN_USE[$mountpoint]}
   fstype=$1 options=$2 fs_options=$3 root=$4
-  name=$(printf '%b' "$mountpoint")
+  is_kernel_fs "$fstype" && continue
   case ",$options,$fs_options," in
     *,ro,*) ;;
-    *) is_kernel_fs "$fstype" || die "$name is still writable" ;;
+    *) unsafe "$mountpoint" 'is still writable' ;;
   esac
   # Our own /dev, and the /dev/null that covers a hidden file, must keep their device.
   if [ "$mountpoint" = /dev ] || [ "$root" = /null ]; then continue; fi
   case ",$options," in
     *,nodev,*) ;;
-    *) is_kernel_fs "$fstype" || die "$name still serves device files" ;;
+    *) unsafe "$mountpoint" 'still serves device files' ;;
   esac
 done
 set +f
+# Name every unsafe mount at once, so one refused call is enough to see the whole picture.
+if [ "${#UNSAFE[@]}" -gt 0 ]; then
+  die "${#UNSAFE[@]} mount(s) are not safe: $(printf '%s | ' "${UNSAFE[@]:0:20}")"
+fi
 
 # 5 and 6. Drop to the unprivileged user and run. systemd kills whatever the command
 # leaves behind when the service stops.
