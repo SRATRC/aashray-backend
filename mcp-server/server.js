@@ -14,6 +14,7 @@ import { systemTools } from './tools/system.js';
 import { shellTools } from './tools/shell.js';
 import { SCHEMA_RESOURCE_URI, buildSchemaResource } from './resources/schema.js';
 import logger from './logger.js';
+import { collectSecretValues, redactText } from './redact.js';
 
 export const allTools = [...logTools, ...dbTools, ...processTools, ...systemTools, ...shellTools];
 const toolMap = new Map(allTools.map(t => [t.name, t]));
@@ -45,8 +46,15 @@ export function createServer() {
       throw new McpError(ErrorCode.MethodNotFound, `Tool not found: ${name}`);
     }
 
-    // Every call is recorded: the token is shared, so this is the only trace of who ran what.
-    logger.info('tool_called', { tool: name, args: JSON.stringify(args).slice(0, AUDIT_ARGS_LEN) });
+    // Every call is recorded: the token is shared, so this is the only trace of what was run.
+    // A caller can paste a secret into a command or a query, so the record is cleaned first.
+    let audited;
+    try {
+      audited = redactText(JSON.stringify(args), collectSecretValues(), AUDIT_ARGS_LEN);
+    } catch {
+      audited = '[arguments not recorded]';
+    }
+    logger.info('tool_called', { tool: name, args: audited });
 
     const start = Date.now();
     try {

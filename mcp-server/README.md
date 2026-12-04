@@ -237,7 +237,7 @@ These read the production server's own state. They take no write actions.
 
 ## Read-only command tool
 
-`run_readonly_command` (`tools/shell.js`, `sandbox/ro-exec.sh`) runs one bash command as root would see the server, but without the power to change it. The Linux kernel enforces this. The tool does not inspect the command text.
+`run_readonly_command` (`tools/shell.js`, `sandbox/ro-exec.sh`) runs one bash command as root would see the server, but without the power to change it. The Linux kernel enforces this. The tool does not inspect the command text. Each run is a short-lived systemd service, so systemd holds the limits and stops the run.
 
 | Input | Default | Limit |
 |---|---|---|
@@ -249,21 +249,27 @@ These read the production server's own state. They take no write actions.
 |---|---|
 | No file change | Each filesystem is read-only in a private mount namespace. |
 | No rights | The command runs as user id `MCP_SANDBOX_UID` with one capability: read any file. It cannot get more. |
-| No signal to other processes | No account, file or process uses that user id. |
+| No signal to other processes | No account, file or process uses that user id. If a process does, the tool runs nothing. |
 | No raw disk or memory | `/dev` holds only `null`, `zero`, `full`, `random` and `urandom`. |
 | No network | The network namespace is empty. AWS instance metadata is out of reach. |
-| No local sockets | Each unix socket below `/run` and `/tmp` is covered, the D-Bus system bus included. The command cannot ask systemd, journald or another service to do something. |
+| No local sockets or pipes | Each unix socket and named pipe below `/run` and `/tmp` is covered, the D-Bus system bus included. The command also cannot create a socket. It cannot ask systemd, journald or another service to do something. |
+| No way past a cover | The service refuses three system calls: open a file by its handle, create a socket, and lock a file with `flock`. |
+| No resource grab | 512 MB of memory and 128 processes for each run, with low CPU and disk priority. The kernel kills a command over the memory limit (exit 137). |
 | No secret files | [sandbox/hidden.js](sandbox/hidden.js) lists them. They read as empty. |
 | No secret values in output | The output passes through the same secret removal as the console logs. |
 
-Hidden files and folders: env files (not `.env.example`), private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, password files, crash dumps, swap files, and each MySQL data folder. The result lists the hidden paths.
+Hidden files and folders: env files (not `.env.example`) and the file in `MCP_ENV_FILE`, private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, a git config that holds a token, password files, crash dumps, swap files, and each MySQL data folder. A link with a secret name hides the file it points to. The result lists the hidden paths.
 
 - The command starts in the deployed checkout with an empty environment. It gets none of the server's settings.
-- Calls run one at a time. After each call, the tool kills each process that still runs as the sandbox user.
+- Calls run one at a time. One call runs and three can wait; the tool refuses more. When a run ends, systemd kills each process it left behind.
 - The tool stops a command that prints more than 4 MB.
-- Setup fails closed. If a step of the sandbox fails, the command does not run.
-- The tool needs Linux, root, and `unshare` and `setpriv` from `util-linux`. In other conditions it returns an error and runs nothing.
-- Not available: `sudo`, PM2 commands, the MySQL client, `systemctl` (use `journalctl -u <unit>` and the unit files), `dmesg` (use `journalctl -k`), and network tools.
+- Setup fails closed. The sandbox script checks the final mount table, not only its own steps. If a check fails, the command does not run and the tool returns an error.
+- The command and the hidden paths go to the script on standard input. They are not in an argument or an environment variable.
+- The tool needs Linux, root, systemd, and `unshare` and `setpriv` from `util-linux`. In other conditions it returns an error and runs nothing.
+- Not available: `sudo`, PM2 commands, the MySQL client, `systemctl` (use `journalctl -u <unit>` and the unit files), `dmesg` (use `journalctl -k`), network tools, and `flock`.
+- Each output line has a limit of 2000 characters. `maxChars` limits the full output.
+- A read lock taken with `fcntl` is possible. It ends with the run.
+- A secret in the arguments of a running process is visible in `ps` unless it is a known secret value.
 - `git` works from the checkout root only.
 - A new env file or key stays visible for at most 60 seconds, until the hidden list refreshes.
 - Secret removal covers known values in plain, URL-encoded, JSON-escaped and base64 form. It does not catch a value that the command itself re-encodes, for example with `base64` or `rev`, when that value is in a readable file such as a console log.
@@ -334,7 +340,7 @@ node -e "require('crypto').scrypt(process.argv[1],'aashray-mcp-fingerprint',16,(
 | Authentication | Every request requires `Authorization: Bearer <token>`. Token compared with `crypto.timingSafeEqual` (prevents timing attacks). |
 | Table names | `get_table_sample` checks table names against `/^[a-zA-Z0-9_]+$/`. Database queries use prepared statements through `connection.execute()`. |
 | WhatsApp session | `query_db` and `get_table_sample` refuse SQL that names `wa_sessions` or `wa_session_keys`. The holder of that session can send messages as the centre. The check stops accidents. It does not stop a query that hides the table name. |
-| Call record | The server logs each tool call and its inputs as `tool_called` in `mcp-YYYY-MM-DD.log`. |
+| Call record | The server logs each tool call and its inputs as `tool_called` in `mcp-YYYY-MM-DD.log`. Known secret values and named secrets are removed from the inputs first. |
 | Path traversal | `date` parameters are validated against `^\d{4}-\d{2}-\d{2}$` before being used in file paths. |
 
 ---
@@ -376,7 +382,7 @@ mcp-server/
     ├── database.js   Database tools. Lazy connection pool. All connections released in finally blocks.
     ├── processes.js  PM2 tools (get_processes, get_process_logs). Refuse to run if no PM2 daemon is up.
     ├── system.js     Server tools (get_server_health, get_deploy_info).
-    └── shell.js      run_readonly_command. Starts the sandbox, limits and cleans the output.
+    └── shell.js      run_readonly_command. Starts the sandbox as a systemd service, limits and cleans the output.
 └── sandbox/
     ├── ro-exec.sh    Builds the read-only sandbox, then runs the command.
     └── hidden.js     The secret files and folders the command cannot see.

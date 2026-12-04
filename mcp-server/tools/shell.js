@@ -1,4 +1,5 @@
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { APP_DIR, SANDBOX_UID } from '../config.js';
@@ -9,8 +10,8 @@ import { readPm2Processes } from './processes.js';
 import { errorResult } from './result.js';
 
 const SCRIPT = fileURLToPath(new URL('../sandbox/ro-exec.sh', import.meta.url));
-const SETUP_FAILED = 97; // ro-exec.sh: the sandbox could not be built, the command did not run
 const TIMED_OUT = 124; // coreutils `timeout`
+const KILLED = 137; // 128 + SIGKILL: the memory limit, or a signal
 
 const DEFAULT_TIMEOUT_S = 20;
 const MAX_TIMEOUT_S = 120;
@@ -18,12 +19,24 @@ const DEFAULT_MAX_CHARS = 20_000;
 const MAX_MAX_CHARS = 100_000;
 const RAW_LIMIT_BYTES = 4 * 1024 * 1024;
 const HIDDEN_SHOWN = 25;
+const MAX_IN_TOOL = 4; // one running, three waiting
+const MEMORY_LIMIT = '512M';
+const TASK_LIMIT = 128;
+
+// The service manager, not this process, holds the limits. One heavy command must not
+// take the memory the database needs, and whatever it leaves behind dies with the service.
+// The system call filter closes what a read-only mount cannot: a file handle opens a file
+// without its path (so past a cover), a socket reaches a service, a lock blocks a host job.
+const serviceProperties = (timeoutS, cwd) => [
+  `MemoryMax=${MEMORY_LIMIT}`, 'MemorySwapMax=0', `TasksMax=${TASK_LIMIT}`, 'CPUWeight=20', 'IOWeight=20',
+  'OOMPolicy=continue', 'KillSignal=SIGKILL', `RuntimeMaxSec=${timeoutS + 5}`,
+  'SystemCallFilter=~open_by_handle_at flock socket io_uring_setup', 'SystemCallErrorNumber=EPERM',
+  `WorkingDirectory=${cwd}`,
+];
 
 const clamp = (value, fallback, min, max) => Math.min(Math.max(min, parseInt(value, 10) || fallback), max);
 
-// The sandbox user id must belong to nobody else: the command may signal processes of
-// its own user, and we kill every process of that user after each run.
-function userIdTaken() {
+function userIdHasAccount() {
   try {
     return fs.readFileSync('/etc/passwd', 'utf8').split('\n').some((line) => Number(line.split(':')[2]) === SANDBOX_UID);
   } catch {
@@ -31,71 +44,81 @@ function userIdTaken() {
   }
 }
 
-function killLeftovers() {
-  let pids;
+function userIdHasProcess() {
   try {
-    pids = fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name));
+    return fs.readdirSync('/proc').some((name) => {
+      try {
+        return /^\d+$/.test(name) && fs.statSync(`/proc/${name}`).uid === SANDBOX_UID;
+      } catch {
+        return false; // exited while we looked
+      }
+    });
   } catch {
-    return;
-  }
-  for (const pid of pids) {
-    try {
-      if (fs.statSync(`/proc/${pid}`).uid === SANDBOX_UID) process.kill(Number(pid), 'SIGKILL');
-    } catch { /* already gone */ }
+    return false;
   }
 }
 
+// The sandbox user id must belong to nobody else: the command may signal processes of its own user.
 function unavailable() {
   if (process.platform !== 'linux') return 'run_readonly_command needs Linux.';
   if (process.getuid() !== 0) return 'run_readonly_command needs the MCP server to run as root: only root can build the read-only sandbox.';
+  if (!fs.existsSync('/run/systemd/system')) return 'run_readonly_command needs systemd: it sets the memory limit and stops what a command leaves behind.';
   if (!Number.isInteger(SANDBOX_UID) || SANDBOX_UID < 1000) return 'MCP_SANDBOX_UID must be a whole number of 1000 or more.';
-  if (userIdTaken()) return `User id ${SANDBOX_UID} belongs to an account on this server. Set MCP_SANDBOX_UID to an id that no account uses.`;
+  if (userIdHasAccount()) return `User id ${SANDBOX_UID} belongs to an account on this server. Set MCP_SANDBOX_UID to an id that no account uses.`;
   return null;
 }
+
+let runCount = 0;
 
 function runSandboxed(command, timeoutS, hidden) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const cwd = fs.existsSync(APP_DIR) ? APP_DIR : '/';
+    const unit = `aashray-mcp-readonly-${process.pid}-${++runCount}`;
+    const ready = `sandbox-ready-${crypto.randomBytes(8).toString('hex')}`;
+    // The command's whole environment. Never this process's: it holds the secrets the sandbox hides.
+    const env = {
+      PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      HOME: '/nonexistent',
+      LANG: 'C.UTF-8',
+      TERM: 'dumb',
+      PAGER: 'cat',
+      SYSTEMD_PAGER: '',
+      SYSTEMD_COLORS: '0',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.directory',
+      GIT_CONFIG_VALUE_0: '*',
+      // git looks for the repository with access(), which ignores the read-any-file
+      // capability and stops at /home/<user> (mode 750). A relative path needs no lookup.
+      ...(fs.existsSync(`${cwd}/.git`) ? { GIT_DIR: '.git' } : {}),
+      RO_TIMEOUT: String(timeoutS),
+      RO_UID: String(SANDBOX_UID),
+      RO_GID: String(SANDBOX_UID),
+      RO_READY: ready,
+    };
+    // The command and the hidden paths go in on standard input, never on the command line:
+    // systemd expands `$VAR` and `%` in a service's arguments, and an argument list has a size limit.
     const child = spawn(
-      'unshare',
-      ['--mount', '--net', '--ipc', '--propagation', 'private', '--', 'bash', SCRIPT, command],
-      {
-        cwd,
-        // Never this process's environment: it holds the secrets the sandbox hides.
-        env: {
-          PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-          HOME: '/nonexistent',
-          LANG: 'C.UTF-8',
-          TERM: 'dumb',
-          PAGER: 'cat',
-          SYSTEMD_PAGER: '',
-          SYSTEMD_COLORS: '0',
-          GIT_OPTIONAL_LOCKS: '0',
-          GIT_CONFIG_COUNT: '1',
-          GIT_CONFIG_KEY_0: 'safe.directory',
-          GIT_CONFIG_VALUE_0: '*',
-          // git looks for the repository with access(), which ignores the read-any-file
-          // capability and stops at /home/<user> (mode 750). A relative path needs no lookup.
-          ...(fs.existsSync(`${cwd}/.git`) ? { GIT_DIR: '.git' } : {}),
-          RO_HIDE: hidden.join('\n'),
-          RO_TIMEOUT: String(timeoutS),
-          RO_UID: String(SANDBOX_UID),
-          RO_GID: String(SANDBOX_UID),
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true, // own process group, so one signal stops the whole tree
-      },
+      'systemd-run',
+      [
+        '--pipe', '--wait', '--collect', '--quiet', `--unit=${unit}`,
+        ...serviceProperties(timeoutS, cwd).flatMap((property) => ['-p', property]),
+        ...Object.entries(env).map(([key, value]) => `--setenv=${key}=${value}`),
+        '--', 'unshare', '--mount', '--net', '--ipc', '--propagation', 'private', '--', 'bash', SCRIPT,
+      ],
+      { cwd: '/', env: { PATH: env.PATH }, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    child.stdin.on('error', () => {}); // the service died before it read its input
+    child.stdin.end(`${Buffer.from(command).toString('base64')}\n${hidden.join('\n')}\n`);
 
     const chunks = { stdout: [], stderr: [] };
     let bytes = 0;
     let overflow = false;
-    let killedByUs = false;
-    const stop = () => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
-    };
-    const hardStop = setTimeout(() => { killedByUs = true; stop(); killLeftovers(); }, (timeoutS + 5) * 1000);
+    let stoppedByUs = false;
+    // Killing systemd-run would leave the service running: stop the service itself.
+    const stop = () => execFile('systemctl', ['stop', `${unit}.service`], () => {});
+    const hardStop = setTimeout(() => { stoppedByUs = true; stop(); }, (timeoutS + 8) * 1000);
 
     for (const stream of ['stdout', 'stderr']) {
       child[stream].on('data', (chunk) => {
@@ -112,20 +135,23 @@ function runSandboxed(command, timeoutS, hidden) {
 
     child.on('error', (err) => {
       clearTimeout(hardStop);
-      reject(err.code === 'ENOENT' ? new Error('`unshare` is not installed (package util-linux).') : err);
+      reject(err.code === 'ENOENT' ? new Error('`systemd-run` is not installed.') : err);
     });
-    // A process the command detached keeps the output pipes open; `close` waits for them.
-    child.on('exit', killLeftovers);
     child.on('close', (code, signal) => {
       clearTimeout(hardStop);
+      const durationMs = Date.now() - started;
+      // The script prints the ready line last, after every setup check passed.
+      const [first, ...rest] = Buffer.concat(chunks.stderr).toString('utf8').split('\n');
+      const ran = first === ready;
       resolve({
+        ran,
         code,
         signal,
         overflow,
-        timedOut: killedByUs || code === TIMED_OUT,
-        durationMs: Date.now() - started,
+        timedOut: stoppedByUs || code === TIMED_OUT || (code !== 0 && durationMs >= timeoutS * 1000),
+        durationMs,
         stdout: Buffer.concat(chunks.stdout).toString('utf8'),
-        stderr: Buffer.concat(chunks.stderr).toString('utf8'),
+        stderr: ran ? rest.join('\n') : [first, ...rest].join('\n'),
       });
     });
   });
@@ -141,10 +167,13 @@ function redact(text, secrets) {
   return out.join('\n');
 }
 
-// One command at a time: runs share the sandbox user, and a run ends by killing that user's processes.
+// One command at a time, so the limits above are the limits for the whole tool.
 let queue = Promise.resolve();
+let waiting = 0;
 function oneAtATime(task) {
-  const run = queue.then(task, task);
+  if (waiting >= MAX_IN_TOOL) return Promise.reject(new Error(`Busy: ${waiting} commands are already running or waiting. Try again shortly.`));
+  waiting += 1;
+  const run = queue.then(task, task).finally(() => { waiting -= 1; });
   queue = run.catch(() => {});
   return run;
 }
@@ -155,8 +184,8 @@ const runReadonlyCommand = {
     'Runs one shell command on the production server and returns what it printed. The command can READ everything on the server and CHANGE nothing: every filesystem is read-only for it, it runs as a user with no rights except "read any file", and it has no network. ' +
     'Use it for what the other tools do not cover: disk usage (`du -xh --max-depth=2 / | sort -h | tail -30`), the system journal including the boot before a restart (`journalctl -b -1 -n 200 --no-pager`), the kernel log, where out-of-memory kills show (`journalctl -k -b -1 --no-pager | tail -50`), all processes (`ps aux --sort=-%mem | head`), the log of one service (`journalctl -u nginx -n 100 --no-pager`), which services run (`ps -eo unit,pid,args | grep service`), unit files, web-server config and logs, cron, and any file (`cat`, `grep`, `ls -la`, `find`). ' +
     'Pipes, `&&`, quoting and `cd` work as in bash. It starts in the deployed checkout; run `git` from there, not from a sub-folder. ' +
-    'Not available by design: writing, deleting, restarting, `sudo`, network calls, `systemctl`, `dmesg`, PM2 commands (use get_processes) and the MySQL client (use query_db). Secret files are hidden: env files, private keys, the PM2 saved environment, shell histories and the MySQL data folder read as empty, and known secret values are removed from the output. `hidden` in the result lists what was covered; for the size of the MySQL folder use get_server_health. ' +
-    'Runs one command at a time. Output is cut at `maxChars`: narrow it with `head`, `tail` or `grep`.',
+    'Not available by design: writing, deleting, restarting, `sudo`, network calls, sockets, file locks, `systemctl`, `dmesg`, PM2 commands (use get_processes) and the MySQL client (use query_db). Secret files are hidden: env files, private keys, the PM2 saved environment, shell histories and the MySQL data folder read as empty, and known secret values are removed from the output. `hidden` in the result lists what was covered; for the size of the MySQL folder use get_server_health. ' +
+    `Limits: one command at a time, ${MEMORY_LIMIT} of memory (a command over it is killed, exit 137), ${TASK_LIMIT} processes. Each output line is cut at 2000 characters and the whole output at \`maxChars\`: narrow it with \`head\`, \`tail\` or \`grep\`.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -178,21 +207,24 @@ const runReadonlyCommand = {
       const limit = clamp(maxChars, DEFAULT_MAX_CHARS, 200, MAX_MAX_CHARS);
 
       return await oneAtATime(async () => {
+        if (userIdHasProcess()) {
+          throw new Error(`A process already runs as user id ${SANDBOX_UID}. The command could signal it, so nothing was run. Set MCP_SANDBOX_UID to an id that nothing uses.`);
+        }
         const hidden = await hiddenPaths(executeQuery);
         const processes = await readPm2Processes().catch(() => []);
         const secrets = collectSecretValues(processes);
 
-        killLeftovers();
         const run = await runSandboxed(command, timeoutS, hidden);
         const stderr = redact(run.stderr, secrets);
-        if (run.code === SETUP_FAILED) return errorResult(new Error(`The command did not run. ${stderr}`));
+        if (!run.ran) return errorResult(new Error(`The sandbox did not start, so the command did not run. ${cap(stderr, 2000)}`));
 
         const stdout = redact(run.stdout, secrets);
-        const status = run.timedOut
-          ? `stopped after ${timeoutS}s (timeout)`
-          : run.overflow
-            ? `stopped: more than ${RAW_LIMIT_BYTES / 1048576} MB of output`
-            : run.code === null ? `killed by ${run.signal}` : `exit ${run.code}`;
+        const status = run.overflow
+          ? `stopped: more than ${RAW_LIMIT_BYTES / 1048576} MB of output`
+          : run.timedOut
+            ? `stopped after ${timeoutS}s (timeout)`
+            : run.code === null ? `killed by ${run.signal}`
+              : run.code === KILLED ? `exit ${KILLED} (killed: over the ${MEMORY_LIMIT} memory limit, or by a signal)` : `exit ${run.code}`;
         const shown = hidden.slice(0, HIDDEN_SHOWN);
         const parts = [
           `${status} · ${run.durationMs} ms`,

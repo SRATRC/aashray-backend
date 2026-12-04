@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Runs ONE command that can read the whole server and change nothing.
 #
-# tools/shell.js starts it as root inside fresh namespaces:
-#   unshare --mount --net --ipc --propagation private -- bash ro-exec.sh '<command>'
+# tools/shell.js starts it as root, as a transient systemd service, inside fresh namespaces:
+#   systemd-run --pipe --wait -p MemoryMax=... -p SystemCallFilter=~... \
+#     -- unshare --mount --net --ipc --propagation private -- bash ro-exec.sh
+# Standard input: line 1 is the command in base64, each later line is a path to hide.
 #
 # What makes the command read-only is the kernel, not a filter on its text:
 #   1. every filesystem is remounted read-only in this private mount namespace;
 #   2. /dev is rebuilt with harmless devices only, so no raw disk can be opened;
-#   3. the paths in RO_HIDE (secret files and folders) are covered with empty mounts;
-#   4. every unix socket under /run and /tmp is covered, the D-Bus system bus included,
-#      so the command cannot ask systemd, journald or any other service to do something;
+#   3. the secret files and folders on standard input are covered with empty mounts;
+#   4. every unix socket and named pipe under /run and /tmp is covered, the D-Bus system
+#      bus included, so the command cannot ask systemd, journald or any other service to
+#      do something. The service's system call filter also refuses to create a socket;
 #   5. the command runs as a user id that owns no file and no process, with one
 #      capability only: read any file (CAP_DAC_READ_SEARCH). It cannot gain more, and it
 #      cannot signal any other process. CAP_SYSLOG is left out on purpose: it would also
@@ -18,7 +21,9 @@
 #
 # The pid namespace is NOT replaced, on purpose: `ps` and `top` must see the host.
 #
-# Setup fails closed: if any step fails, the command does not run (exit 97).
+# Setup fails closed: if any step fails, the command does not run (exit 97). The last
+# setup step prints $RO_READY on standard error; without that line the caller treats the
+# run as "did not start", whatever the exit code.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -26,15 +31,25 @@ SETUP_FAILED=97
 die() { echo "read-only sandbox setup failed: $1" >&2; exit "$SETUP_FAILED"; }
 
 [ "$(id -u)" = 0 ] || die 'must start as root'
-[ $# -eq 1 ] || die 'expected exactly one argument, the command'
-CMD=$1
-TIMEOUT=${RO_TIMEOUT:-20}
+TIMEOUT=${RO_TIMEOUT:?}
 RUN_UID=${RO_UID:?}
 RUN_GID=${RO_GID:?}
+READY=${RO_READY:?}
 
-# Read both lists before /dev changes: process substitution needs /dev/fd.
-mapfile -t MOUNTS < <(awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { print $(i + 1), $5; break } }' /proc/self/mountinfo)
-mapfile -t SOCKETS < <(find /run /tmp /var/tmp -type s 2>/dev/null || true)
+IFS= read -r CMD_B64 || die 'no command on standard input'
+CMD=$(printf '%s' "$CMD_B64" | base64 -d) || die 'the command is not valid base64'
+[ -n "$CMD" ] || die 'the command is empty'
+mapfile -t HIDE
+
+# One line per mount: filesystem type, mount options, mount point.
+mount_table() {
+  awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { print $(i + 1), $6, $5; break } }' /proc/self/mountinfo
+}
+
+# Read both lists before /dev changes.
+mapfile -t MOUNTS < <(mount_table)
+[ "${#MOUNTS[@]}" -gt 0 ] || die 'cannot read the mount table'
+mapfile -t CHANNELS < <(find /run /tmp /var/tmp \( -type s -o -type p \) 2>/dev/null || true)
 
 # Filesystems the kernel serves from memory. Some refuse a read-only remount; the
 # command cannot write to them as an unprivileged user in any case.
@@ -48,7 +63,7 @@ is_kernel_fs() {
 # 1. Read-only everywhere.
 for entry in "${MOUNTS[@]}"; do
   fstype=${entry%% *}
-  mountpoint=$(printf '%b' "${entry#* }")
+  mountpoint=$(printf '%b' "${entry##* }")
   case $mountpoint in /dev | /dev/*) continue ;; esac # replaced below
   if ! mount -o remount,bind,ro "$mountpoint" 2>/dev/null; then
     is_kernel_fs "$fstype" || die "cannot make $mountpoint read-only"
@@ -66,9 +81,9 @@ ln -s /proc/self/fd /dev/fd
 ln -s /proc/self/fd/0 /dev/stdin
 ln -s /proc/self/fd/1 /dev/stdout
 ln -s /proc/self/fd/2 /dev/stderr
-mount -o remount,ro,mode=755,nosuid,noexec /dev || die 'cannot make /dev read-only'
+mount -o remount,bind,ro /dev || die 'cannot make /dev read-only'
 
-# 3 and 4. Cover secret paths and sockets. A folder becomes an empty folder, anything
+# 3 and 4. Cover secret paths, sockets and pipes. A folder becomes an empty folder, anything
 # else becomes /dev/null. `mount` follows links, so a link to a secret is covered too.
 hide() {
   local target=$1
@@ -79,18 +94,34 @@ hide() {
     mount --bind /dev/null "$target" || die "cannot hide $target"
   fi
 }
-while IFS= read -r target; do
+for target in "${HIDE[@]}" "${CHANNELS[@]}"; do
   [ -n "$target" ] && hide "$target"
-done <<< "${RO_HIDE:-}"
-for target in "${SOCKETS[@]}"; do hide "$target"; done
+done
 
-# 5 and 6. Drop to the unprivileged user and run. tools/shell.js kills whatever the
-# command leaves behind: nothing else on the server runs as this user id.
+# Check the result, not the steps: nothing outside the kernel's own filesystems may be writable.
+dev_options=
+while read -r fstype options mountpoint; do
+  case $mountpoint in
+    /dev/*) continue ;; # under the old /dev, out of reach
+    /dev) dev_options=$options; continue ;; # the old /dev is listed first; the last entry is the one in use
+  esac
+  case ",$options," in *,ro,*) continue ;; esac
+  is_kernel_fs "$fstype" || die "$(printf '%b' "$mountpoint") is still writable"
+done < <(mount_table)
+case ",$dev_options," in *,ro,*) ;; *) die '/dev is still writable' ;; esac
+
+# 5 and 6. Drop to the unprivileged user and run. systemd kills whatever the command
+# leaves behind when the service stops.
+# The outer bash turns "killed by a signal" into an exit code (137 for the memory limit):
+# `timeout` alone would die by the same signal and the caller would see only a failure.
+exec < /dev/null
+echo "$READY" >&2
 exec setpriv \
   --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups \
   --inh-caps=-all,+dac_read_search \
   --ambient-caps=-all,+dac_read_search \
   --bounding-set=-all,+dac_read_search \
   --no-new-privs \
-  -- nice -n 10 ionice -c 3 prlimit --fsize=0 --core=0 --nproc=256 \
-  -- timeout --kill-after=2 "$TIMEOUT" bash -c "$CMD"
+  -- env -u RO_TIMEOUT -u RO_UID -u RO_GID -u RO_READY \
+  nice -n 10 ionice -c 3 prlimit --fsize=0 --core=0 --nproc=256 \
+  -- bash -c 'timeout --kill-after=2 "$0" bash -c "$1"; exit $?' "$TIMEOUT" "$CMD"

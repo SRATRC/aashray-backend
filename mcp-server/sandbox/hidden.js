@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { APP_DIR, DB, PM2_HOME } from '../config.js';
+import { APP_DIR, DB, ENV_FILE, PM2_HOME } from '../config.js';
 
 // What run_readonly_command must not see. The command can read any file on the server, so a
 // credential it could read would turn read access into write access: the database password,
@@ -32,7 +32,9 @@ const VISIBLE_FILES = new Set(['.env.example']);
 const WALK_ROOTS = ['/home', '/root', '/etc', '/opt', '/srv', '/var/www', '/var/backups'];
 const PRUNE = new Set(['node_modules', '.git', '.cache', '.npm', '.nvm']);
 const PRUNE_PATHS = new Set(['/etc/ssl/certs', '/etc/ca-certificates']); // public certificates
-const MAX_DEPTH = 8;
+const MAX_DEPTH = 12;
+// A token in a remote URL, or the login the Actions runner keeps in the checkout during a deploy.
+const GIT_CREDENTIAL_RE = /:\/\/[^/\s:@]+:[^@\s]+@|extraheader/i;
 const MAX_HIDDEN = 1500;
 const CACHE_MS = 60_000;
 const DB_WAIT_MS = 3000;
@@ -46,14 +48,44 @@ function walk(dir, depth, out) {
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
+    const secretName = !VISIBLE_FILES.has(entry.name) && (FILE_NAMES.has(entry.name) || FILE_RE.test(entry.name));
     if (entry.isDirectory()) {
+      if (entry.name === '.git') hideGitLogin(full, out);
       if (DIR_NAMES.has(entry.name)) out.add(full);
       else if (!PRUNE.has(entry.name) && !PRUNE_PATHS.has(full) && depth < MAX_DEPTH) walk(full, depth + 1, out);
     } else if (entry.isFile()) {
-      // Links are skipped: the mount that covers the real file covers every link to it.
-      if (!VISIBLE_FILES.has(entry.name) && (FILE_NAMES.has(entry.name) || FILE_RE.test(entry.name))) out.add(full);
+      if (secretName) out.add(full);
+    } else if (entry.isSymbolicLink() && (secretName || DIR_NAMES.has(entry.name))) {
+      // The secret may live in a folder this walk never visits. Cover what the link points
+      // to: that mount also covers the link, and every other link to the same file.
+      try { out.add(fs.realpathSync(full)); } catch { /* dangling link */ }
     }
   }
+}
+
+function hideGitLogin(gitDir, out) {
+  const config = path.join(gitDir, 'config');
+  try {
+    if (GIT_CREDENTIAL_RE.test(fs.readFileSync(config, 'utf8'))) out.add(config);
+  } catch { /* no config file */ }
+}
+
+// mysqld works from its data folder, wherever the config or a command-line flag put it.
+function mysqlProcessDirs() {
+  const dirs = [];
+  let pids;
+  try {
+    pids = fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name));
+  } catch {
+    return dirs;
+  }
+  for (const pid of pids) {
+    try {
+      const name = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+      if (name === 'mysqld' || name === 'mariadbd') dirs.push(fs.readlinkSync(`/proc/${pid}/cwd`));
+    } catch { /* exited while we looked */ }
+  }
+  return dirs;
 }
 
 function readConfigDataDirs(dir, depth, out) {
@@ -79,11 +111,11 @@ function readConfigDataDirs(dir, depth, out) {
 const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 let liveDataDir = null;
 
-// Where MySQL keeps its files on THIS server. Config files answer even when the database is
-// down; the live value catches a folder set some other way. A database on another host has
+// Where MySQL keeps its files on THIS server. Config files and the running process answer
+// even when the database does not; the live value is one more source. A database on another host has
 // no folder here, so its answer is ignored.
 export async function mysqlDataDirs(executeQuery) {
-  const dirs = new Set(['/var/lib/mysql']);
+  const dirs = new Set(['/var/lib/mysql', ...mysqlProcessDirs()]);
   readConfigDataDirs('/etc/mysql', 0, dirs);
   if (process.env.MCP_MYSQL_DATA_DIR) dirs.add(path.resolve(process.env.MCP_MYSQL_DATA_DIR));
   if (executeQuery) {
@@ -144,6 +176,8 @@ export async function hiddenPaths(executeQuery) {
 
   const found = new Set([...FIXED, ...swapFiles(), ...runnerTempDirs(), ...(await mysqlDataDirs(executeQuery))]);
   for (const sock of ['rpc.sock', 'pub.sock', 'interactor.sock']) found.add(path.join(PM2_HOME, sock));
+  // The env file may sit outside every folder the walk visits, under any name.
+  try { found.add(fs.realpathSync(ENV_FILE)); } catch { /* no env file */ }
   for (const root of new Set([...WALK_ROOTS, APP_DIR, PM2_HOME])) walk(root, 0, found);
 
   // Drop what is missing, and anything inside a folder that is hidden already.
