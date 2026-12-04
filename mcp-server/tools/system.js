@@ -6,13 +6,14 @@ import path from 'path';
 import { promisify } from 'util';
 import { APP_DIR, ENV_FILE, LOG_DIR, PM2_HOME } from '../config.js';
 import { PLAIN_KEYS, readEnvFile, stripQuotes } from '../redact.js';
+import { mysqlDataDirs } from '../sandbox/hidden.js';
+import { executeQuery } from './database.js';
 import { readPm2Processes } from './processes.js';
 import { errorResult } from './result.js';
 
 const execFileAsync = promisify(execFile);
 const scryptAsync = promisify(crypto.scrypt);
 
-const MYSQL_DATA_DIR = '/var/lib/mysql';
 const DISK_WARN_PERCENT = 85;
 const FINGERPRINT_SALT = 'aashray-mcp-fingerprint';
 
@@ -130,19 +131,59 @@ async function dirSize(dir) {
   };
 }
 
+const BINLOG_RE = /^(binlog|mysql-bin|.*-bin)\.\d+$/;
+const TOP_ENTRIES = 5;
+
+async function treeBytes(target) {
+  let stat;
+  try {
+    stat = await fs.promises.lstat(target);
+  } catch {
+    return 0; // removed while we walked
+  }
+  if (!stat.isDirectory()) return stat.isFile() ? stat.blocks * 512 : 0;
+  let entries;
+  try {
+    entries = await fs.promises.readdir(target);
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const name of entries) total += await treeBytes(path.join(target, name));
+  return total;
+}
+
+// run_readonly_command cannot look inside a MySQL data folder, so its size is reported here.
+// The change logs (binary logs) are counted apart: they grow without the data growing.
+async function mysqlFolder(dir) {
+  const mb = (bytes) => Math.round(bytes / 1048576);
+  const sized = [];
+  for (const name of await fs.promises.readdir(dir)) sized.push({ name, bytes: await treeBytes(path.join(dir, name)) });
+  const binlogs = sized.filter((e) => BINLOG_RE.test(e.name));
+  return {
+    dir,
+    totalMb: mb(sized.reduce((sum, e) => sum + e.bytes, 0)),
+    binaryLogFiles: binlogs.length,
+    binaryLogMb: mb(binlogs.reduce((sum, e) => sum + e.bytes, 0)),
+    largest: sized.sort((a, b) => b.bytes - a.bytes).slice(0, TOP_ENTRIES).map((e) => ({ name: e.name, mb: mb(e.bytes) })),
+  };
+}
+
 const getServerHealth = {
   name: 'get_server_health',
   description:
-    'Production server health: disk space for the filesystems holding the app, logs, PM2 and MySQL data; memory and swap; CPU count and load averages; uptime; and how much space the application log folder and the PM2 console-log folder take. ' +
+    'Production server health: disk space for the filesystems holding the app, logs, PM2 and MySQL data; memory and swap; CPU count and load averages; uptime; how much space the application log folder and the PM2 console-log folder take; and, for each MySQL data folder on this server, its size, its largest entries and the size of its binary logs. ' +
     '`warnings` lists anything over a threshold (disk 85% full, under 10% memory available, 1-minute load above the CPU count). Read-only.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   handler: async () => {
     try {
-      const disks = await diskUsage(['/', APP_DIR, LOG_DIR, PM2_HOME, MYSQL_DATA_DIR]);
+      const mysqlDirs = await mysqlDataDirs(executeQuery);
+      const disks = await diskUsage(['/', APP_DIR, LOG_DIR, PM2_HOME, ...mysqlDirs]);
       const mem = memory();
       const cpus = os.cpus().length;
       const [load1, load5, load15] = os.loadavg().map((n) => Math.round(n * 100) / 100);
       const logDirs = (await Promise.all([dirSize(LOG_DIR), dirSize(path.join(PM2_HOME, 'logs'))])).filter(Boolean);
+      const mysql = await Promise.all(mysqlDirs.map(mysqlFolder));
 
       const warnings = [];
       for (const d of disks) {
@@ -161,6 +202,7 @@ const getServerHealth = {
             memory: mem,
             disks,
             logDirs,
+            mysql,
             warnings,
           }),
         }],

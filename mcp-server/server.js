@@ -11,10 +11,11 @@ import { logTools } from './tools/logs.js';
 import { dbTools, executeQuery } from './tools/database.js';
 import { processTools } from './tools/processes.js';
 import { systemTools } from './tools/system.js';
+import { shellTools } from './tools/shell.js';
 import { SCHEMA_RESOURCE_URI, buildSchemaResource } from './resources/schema.js';
 import logger from './logger.js';
 
-export const allTools = [...logTools, ...dbTools, ...processTools, ...systemTools];
+export const allTools = [...logTools, ...dbTools, ...processTools, ...systemTools, ...shellTools];
 const toolMap = new Map(allTools.map(t => [t.name, t]));
 
 
@@ -33,6 +34,7 @@ export function createServer() {
   }));
 
   const SLOW_TOOL_MS = 3000;
+  const AUDIT_ARGS_LEN = 2000;
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args = {} } = request.params;
@@ -42,6 +44,9 @@ export function createServer() {
       logger.warn('tool_not_found', { tool: name });
       throw new McpError(ErrorCode.MethodNotFound, `Tool not found: ${name}`);
     }
+
+    // Every call is recorded: the token is shared, so this is the only trace of who ran what.
+    logger.info('tool_called', { tool: name, args: JSON.stringify(args).slice(0, AUDIT_ARGS_LEN) });
 
     const start = Date.now();
     try {

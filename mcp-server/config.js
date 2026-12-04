@@ -14,6 +14,9 @@ export const PM2_HOME = process.env.PM2_HOME || path.join(os.homedir(), '.pm2');
 export const APP_DIR = process.env.MCP_APP_DIR || process.cwd();
 export const ENV_FILE = process.env.MCP_ENV_FILE || path.join(APP_DIR, '.env.prod');
 
+// run_readonly_command runs as this user id. No account, file or process may use it.
+export const SANDBOX_UID = parseInt(process.env.MCP_SANDBOX_UID || '65530', 10);
+
 const _dbPort = parseInt(process.env.MCP_DB_PORT || process.env.DB_PORT || '3306', 10);
 
 export const DB = {

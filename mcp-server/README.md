@@ -231,8 +231,53 @@ These read the production server's own state. They take no write actions.
 |---|---|
 | `get_processes` | Answers "is everything running, and did anything restart?" Lists each PM2 process (`BackendAPI`, `CronJob`, `WhatsAppService`, `MCPServer`) with status, pid, `startedAt`, uptime, `restarts`, `unstableRestarts` (restarts that came too soon after the last start, so a crash loop), last exit code, CPU, memory and Node version. A deploy reloads all processes within seconds of each other. A process that started later than the rest restarted on its own. |
 | `get_process_logs` | Answers "what did this process print to its console?" Input: `process` (required), `stream` (`error` = stderr, default; `out` = stdout), `lines` (default 100, max 500), `keyword` (case-insensitive). Covers what the application log misses: crashes before the logger starts, Node fatal errors, and everything the WhatsApp service prints. PM2 does not timestamp these lines, so the result gives the file's last write time. Reads only the last 5 MB. |
-| `get_server_health` | Answers "is the box healthy?" Shows disk use per filesystem, memory and swap, CPU count, load, uptime, and the size of the log folders. `warnings` lists anything over a limit: disk 85% full, under 10% memory available, 1-minute load above the CPU count. |
+| `get_server_health` | Answers "is the box healthy?" Shows disk use per filesystem, memory and swap, CPU count, load, uptime, and the size of the log folders. `mysql` gives each MySQL data folder on this server: total size, largest entries, and the count and size of its binary logs. The folder comes from the MySQL config files and the live `datadir` setting. `warnings` lists anything over a limit: disk 85% full, under 10% memory available, 1-minute load above the CPU count. |
+| `run_readonly_command` | Answers everything the other tools do not: runs one bash command that can read the whole server and change nothing. See [Read-only command tool](#read-only-command-tool). |
 | `get_deploy_info` | Answers "what is deployed, and does the running process use the settings in `.env.prod`?" Shows the checked-out commit, tracked files edited by hand on the server, process start times, and, for every `.env.prod` setting: whether the process has it, whether it matches, and its length (exact for harmless settings, a range of `<8`, `8-15` or `16+` for secrets). Input: `process` (default `BackendAPI`). |
+
+## Read-only command tool
+
+`run_readonly_command` (`tools/shell.js`, `sandbox/ro-exec.sh`) runs one bash command as root would see the server, but without the power to change it. The Linux kernel enforces this. The tool does not inspect the command text.
+
+| Input | Default | Limit |
+|---|---|---|
+| `command` | — | One bash command line. Pipes, `&&`, quotes and `cd` work. |
+| `timeoutSeconds` | 20 | 120 |
+| `maxChars` | 20000 | 100000 |
+
+| Protection | How |
+|---|---|
+| No file change | Each filesystem is read-only in a private mount namespace. |
+| No rights | The command runs as user id `MCP_SANDBOX_UID` with one capability: read any file. It cannot get more. |
+| No signal to other processes | No account, file or process uses that user id. |
+| No raw disk or memory | `/dev` holds only `null`, `zero`, `full`, `random` and `urandom`. |
+| No network | The network namespace is empty. AWS instance metadata is out of reach. |
+| No local sockets | Each unix socket below `/run` and `/tmp` is covered, the D-Bus system bus included. The command cannot ask systemd, journald or another service to do something. |
+| No secret files | [sandbox/hidden.js](sandbox/hidden.js) lists them. They read as empty. |
+| No secret values in output | The output passes through the same secret removal as the console logs. |
+
+Hidden files and folders: env files (not `.env.example`), private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, password files, crash dumps, swap files, and each MySQL data folder. The result lists the hidden paths.
+
+- The command starts in the deployed checkout with an empty environment. It gets none of the server's settings.
+- Calls run one at a time. After each call, the tool kills each process that still runs as the sandbox user.
+- The tool stops a command that prints more than 4 MB.
+- Setup fails closed. If a step of the sandbox fails, the command does not run.
+- The tool needs Linux, root, and `unshare` and `setpriv` from `util-linux`. In other conditions it returns an error and runs nothing.
+- Not available: `sudo`, PM2 commands, the MySQL client, `systemctl` (use `journalctl -u <unit>` and the unit files), `dmesg` (use `journalctl -k`), and network tools.
+- `git` works from the checkout root only.
+- A new env file or key stays visible for at most 60 seconds, until the hidden list refreshes.
+- Secret removal covers known values in plain, URL-encoded, JSON-escaped and base64 form. It does not catch a value that the command itself re-encodes, for example with `base64` or `rev`, when that value is in a readable file such as a console log.
+
+Examples:
+
+```bash
+du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -30      # what fills the disk
+journalctl -b -1 -n 200 --no-pager                           # the end of the boot before a restart
+journalctl -k -b -1 --no-pager | grep -i -E 'oom|killed'     # out-of-memory kills
+journalctl -u nginx -n 100 --no-pager                        # one service's log
+ps -eo unit,pid,args | grep service                          # services that run now
+ps aux --sort=-%mem | head -15
+```
 
 ## Secret protection and output limits
 
@@ -288,6 +333,8 @@ node -e "require('crypto').scrypt(process.argv[1],'aashray-mcp-fingerprint',16,(
 |---|---|
 | Authentication | Every request requires `Authorization: Bearer <token>`. Token compared with `crypto.timingSafeEqual` (prevents timing attacks). |
 | Table names | `get_table_sample` checks table names against `/^[a-zA-Z0-9_]+$/`. Database queries use prepared statements through `connection.execute()`. |
+| WhatsApp session | `query_db` and `get_table_sample` refuse SQL that names `wa_sessions` or `wa_session_keys`. The holder of that session can send messages as the centre. The check stops accidents. It does not stop a query that hides the table name. |
+| Call record | The server logs each tool call and its inputs as `tool_called` in `mcp-YYYY-MM-DD.log`. |
 | Path traversal | `date` parameters are validated against `^\d{4}-\d{2}-\d{2}$` before being used in file paths. |
 
 ---
@@ -309,6 +356,8 @@ All configuration is via environment variables. These must be present in `.env.p
 | `PM2_HOME` | No | `~/.pm2` | PM2 data folder (process list and console logs). The default works on prod, where PM2 runs as root. |
 | `MCP_APP_DIR` | No | Working directory of the MCP process | Deploy checkout that `get_deploy_info` reads git state from. The default works on prod. |
 | `MCP_ENV_FILE` | No | `MCP_APP_DIR/.env.prod` | The env file `get_deploy_info` compares with the running process. The default works on prod. |
+| `MCP_SANDBOX_UID` | No | `65530` | User id that `run_readonly_command` runs as. No account, file or process can use it. |
+| `MCP_MYSQL_DATA_DIR` | No | From the MySQL config and the live `datadir` | One more MySQL data folder to hide and to measure. |
 | `APP_CWD` | No | `/home/ubuntu/actions-runner-api/_work/aashray-backend/aashray-backend` | Override the PM2 working directory (useful for non-standard deployments). |
 
 ---
@@ -322,9 +371,13 @@ mcp-server/
 ├── config.js         Single source of truth for all env vars.
 ├── redact.js         Secret and WhatsApp QR redaction for log lines and env values.
 ├── package.json      Separate package — own dependencies, own node_modules.
-└── tools/
+├── tools/
     ├── logs.js       Log reading tools. Streams files with readline + zlib. Cleans up file descriptors on error.
     ├── database.js   Database tools. Lazy connection pool. All connections released in finally blocks.
     ├── processes.js  PM2 tools (get_processes, get_process_logs). Refuse to run if no PM2 daemon is up.
-    └── system.js     Server tools (get_server_health, get_deploy_info).
+    ├── system.js     Server tools (get_server_health, get_deploy_info).
+    └── shell.js      run_readonly_command. Starts the sandbox, limits and cleans the output.
+└── sandbox/
+    ├── ro-exec.sh    Builds the read-only sandbox, then runs the command.
+    └── hidden.js     The secret files and folders the command cannot see.
 ```
