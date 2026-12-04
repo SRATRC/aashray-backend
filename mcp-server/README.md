@@ -258,7 +258,7 @@ These read the production server's own state. They take no write actions.
 | Known secret files hidden | [sandbox/hidden.js](sandbox/hidden.js) finds them by name and place. They read as empty. |
 | Known secret values removed | The output passes through the same secret removal as the console logs. |
 
-Hidden files and folders: env files (not `.env.example`) and the file in `MCP_ENV_FILE`, private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, a git config that holds a token (repository, worktree, user and system config), the Let's Encrypt account key, password files, crash dumps, swap files, and each MySQL data folder. A link with a secret name hides the file it points to. The result lists the first 25 hidden paths. It does not list the covered sockets and pipes.
+Hidden files and folders: env files (not `.env.example`) and the file in `MCP_ENV_FILE`, private key and certificate files (`*.pem`, `*.key`), `.ssh`, `.aws`, shell histories, the PM2 saved environment, the Actions runner login and temp folder, a git config that holds a token (repository, worktree, system, and both user config files), the Let's Encrypt account key, password files, crash dumps, swap files, and each MySQL data folder. A link with a secret name hides the file it points to. The result lists the first 25 hidden paths. It does not list the covered sockets and pipes.
 
 - The command starts in the deployed checkout with a small fixed environment: `PATH`, `HOME`, the locale, and settings for `git` and pagers. It gets none of the server's settings and none of systemd's.
 - Calls run one at a time. One call runs and three can wait; the tool refuses more. When a run ends, systemd kills each process it left behind.
@@ -272,6 +272,7 @@ Hidden files and folders: env files (not `.env.example`) and the file in `MCP_EN
 - A lock taken with `fcntl` is possible. It can delay a host process that needs the same file. It ends with the run.
 - A named pipe outside `/run` and `/tmp` is readable. A read takes data that a host reader expected.
 - The secret file list is not complete by design, because the tool allows broad reads. A credential with an unexpected name, in a folder the scan skips (`node_modules`, `.cache`), or with a second hard link stays readable.
+- A read of an automount point, such as `/proc/sys/fs/binfmt_misc`, makes the host mount that filesystem. That is a small change of host state.
 - If two mounts sit on one path, the check uses the top one. A mount hidden below a later mount on a parent path makes the tool refuse each command.
 - A secret in the arguments of a running process is visible in `ps` unless it is a known secret value.
 - `git` works from the checkout root only.

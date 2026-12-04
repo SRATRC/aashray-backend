@@ -62,12 +62,13 @@ is_kernel_fs() {
 }
 
 # 1. Read-only everywhere, and no device files: a device node outside /dev (in a chroot or
-# a container image) would give the raw disk to a command that can read any file.
+# a container image) would give the raw disk to a command that can read any file. A bind
+# remount replaces the whole flag list, so nosuid is named too and stays on.
 for entry in "${MOUNTS[@]}"; do
   fstype=${entry%% *}
   mountpoint=$(printf '%b' "${entry##* }")
   case $mountpoint in /dev | /dev/*) continue ;; esac # replaced below
-  if ! mount -o remount,bind,ro,nodev "$mountpoint" 2>/dev/null; then
+  if ! mount -o remount,bind,ro,nodev,nosuid "$mountpoint" 2>/dev/null; then
     is_kernel_fs "$fstype" || die "cannot make $mountpoint read-only"
   fi
 done

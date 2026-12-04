@@ -58,7 +58,8 @@ function walk(dir, depth, out) {
       else if (!PRUNE.has(entry.name) && !PRUNE_PATHS.has(full) && depth < MAX_DEPTH) walk(full, depth + 1, out);
     } else if (entry.isFile()) {
       if (secretName) out.add(full);
-      else if (GIT_CONFIG_NAMES.has(entry.name)) hideIfGitLogin(full, out);
+      // `~/.config/git/config` is git's second user config file.
+      else if (GIT_CONFIG_NAMES.has(entry.name) || (entry.name === 'config' && path.basename(dir) === 'git')) hideIfGitLogin(full, out);
     } else if (entry.isSymbolicLink() && (secretName || DIR_NAMES.has(entry.name))) {
       // The secret may live in a folder this walk never visits. Cover what the link points
       // to: that mount also covers the link, and every other link to the same file.
