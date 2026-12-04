@@ -273,7 +273,8 @@ Hidden files and folders: env files (not `.env.example`) and the file in `MCP_EN
 - A named pipe outside `/run` and `/tmp` is readable. A read takes data that a host reader expected.
 - The secret file list is not complete by design, because the tool allows broad reads. A credential with an unexpected name, in a folder the scan skips (`node_modules`, `.cache`), or with a second hard link stays readable.
 - A read of an automount point, such as `/proc/sys/fs/binfmt_misc`, makes the host mount that filesystem. That is a small change of host state.
-- If two mounts sit on one path, the check uses the top one. A mount hidden below a later mount on a parent path makes the tool refuse each command.
+- A mount that refuses the read-only remount is accepted when it is read-only and serves no device files as it is, for example a snap package. If two mounts sit on one path, the check uses the top one.
+- A writable mount that cannot be reached by its path, because a later mount covers its parent, makes the tool refuse each command. The error names each unsafe mount and the reason.
 - A secret in the arguments of a running process is visible in `ps` unless it is a known secret value.
 - `git` works from the checkout root only.
 - A new env file or key stays visible for at most 60 seconds, until the hidden list refreshes.
