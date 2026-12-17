@@ -1,0 +1,70 @@
+{
+  "controllers/admin/adhyayanManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "controllers/admin/cardManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "controllers/admin/gateManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "controllers/admin/roomManagement.controller.js": {
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "controllers/admin/travelManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "controllers/admin/utsavManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "controllers/admin/waManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "controllers/admin/wifiManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "controllers/client/guestBooking.controller.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "controllers/client/mumukshuBooking.controller.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "controllers/client/roomBooking.controller.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "controllers/helper.js": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "helpers/whatsapp.helper.js": {
+    "no-restricted-syntax": {
+      "count": 138
+    }
+  }
+}
