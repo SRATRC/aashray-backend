@@ -22,49 +22,39 @@ const statusValues = [
 const statusLiteral = `Literal[value=/^(${statusValues})$/]`;
 const appCode = ['models/**/*.js', 'controllers/**/*.js', 'helpers/**/*.js', 'utils/**/*.js', 'services/**/*.js', 'middleware/**/*.js', 'routes/**/*.js', 'cron.js'];
 
+const sharedSelectors = [
+  {
+    selector: `BinaryExpression[operator=/^[!=]==?$/] > ${statusLiteral}`,
+    message: 'Compare against the STATUS_* constant in config/constants.js, not a string.'
+  },
+  {
+    selector: `SwitchCase > ${statusLiteral}.test`,
+    message: 'Use the STATUS_* constant in config/constants.js as the case label.'
+  },
+  {
+    selector: 'CallExpression[callee.property.name=/^(hasMany|hasOne|belongsTo|belongsToMany)$/]',
+    message: 'Define model associations only in models/associations.js.'
+  }
+];
+
 const codeRules = [
   {
     files: appCode,
     ignores: ['models/associations.js'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: `BinaryExpression[operator=/^[!=]==?$/] > ${statusLiteral}`,
-          message: 'Compare against the STATUS_* constant in config/constants.js, not a string.'
-        },
-        {
-          selector: `SwitchCase > ${statusLiteral}.test`,
-          message: 'Use the STATUS_* constant in config/constants.js as the case label.'
-        },
-        {
-          selector: 'CallExpression[callee.property.name=/^(hasMany|hasOne|belongsTo|belongsToMany)$/]',
-          message: 'Define model associations only in models/associations.js.'
-        }
-      ]
-    }
+    rules: { 'no-restricted-syntax': ['error', ...sharedSelectors] }
   },
   {
     // Room prices live in controllers and helpers; elsewhere 700/1100 are usually delays.
+    // A later no-restricted-syntax entry replaces the earlier one for these files,
+    // so the shared selectors must be listed again here.
     files: ['controllers/**/*.js', 'helpers/**/*.js'],
     rules: {
       'no-restricted-syntax': [
         'error',
-        {
-          selector: `BinaryExpression[operator=/^[!=]==?$/] > ${statusLiteral}`,
-          message: 'Compare against the STATUS_* constant in config/constants.js, not a string.'
-        },
-        {
-          selector: `SwitchCase > ${statusLiteral}.test`,
-          message: 'Use the STATUS_* constant in config/constants.js as the case label.'
-        },
+        ...sharedSelectors,
         {
           selector: 'Literal[value=700], Literal[value=1100]',
           message: 'Use the room price constants in config/constants.js. If this number is not a room price, add // eslint-disable-next-line no-restricted-syntax with a reason.'
-        },
-        {
-          selector: 'CallExpression[callee.property.name=/^(hasMany|hasOne|belongsTo|belongsToMany)$/]',
-          message: 'Define model associations only in models/associations.js.'
         }
       ]
     }
