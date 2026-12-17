@@ -1,7 +1,7 @@
 {
   "controllers/admin/adhyayanManagement.controller.js": {
     "no-restricted-syntax": {
-      "count": 5
+      "count": 4
     }
   },
   "controllers/admin/cardManagement.controller.js": {
@@ -42,21 +42,6 @@
       "count": 6
     }
   },
-  "controllers/client/guestBooking.controller.js": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "controllers/client/mumukshuBooking.controller.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "controllers/client/roomBooking.controller.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "controllers/helper.js": {
     "no-restricted-imports": {
       "count": 1
@@ -64,7 +49,17 @@
   },
   "helpers/whatsapp.helper.js": {
     "no-restricted-syntax": {
-      "count": 138
+      "count": 137
+    }
+  },
+  "models/utsav_feedback.model.js": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "models/utsav_feedback_answer.model.js": {
+    "no-restricted-syntax": {
+      "count": 1
     }
   }
 }
