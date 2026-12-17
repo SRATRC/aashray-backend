@@ -3065,13 +3065,13 @@ export const updateAllocationPriority = async (req, res) => {
 
   const updatedBy = req.user?.username || 'ADMIN';
 
-  let record = await RoomAllocationPriority.findOne({ where: { month: monthVal } });
+  let record = await RoomAllocationPriority.findOne({ where: { month: monthVal }, order: [['id', 'ASC']] });
   if (!record) {
     try {
       record = await RoomAllocationPriority.create({ month: monthVal, priority_order: cleanPriorityOrder, updatedBy });
     } catch (err) {
       if (err?.name !== 'SequelizeUniqueConstraintError') throw err;
-      record = await RoomAllocationPriority.findOne({ where: { month: monthVal } });
+      record = await RoomAllocationPriority.findOne({ where: { month: monthVal }, order: [['id', 'ASC']] });
       await record.update({ priority_order: cleanPriorityOrder, updatedBy });
     }
   } else {
@@ -3089,7 +3089,8 @@ export const deleteAllocationPriority = async (req, res) => {
   const monthVal = parseAllocationMonth(month);
 
   const record = await RoomAllocationPriority.findOne({
-    where: { month: monthVal }
+    where: { month: monthVal },
+    order: [['id', 'ASC']]
   });
 
   if (!record) {
