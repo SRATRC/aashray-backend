@@ -4,6 +4,64 @@
 // A wrong name in a static import needs no rule: ES modules refuse to load,
 // so the server fails at start-up.
 import globals from 'globals';
+import * as constants from './config/constants.js';
+
+// Code rules that used to be prose in AGENTS.md. Violations that already
+// existed are listed in eslint-suppressions.json, so only new ones fail.
+// After fixing old ones, run `npx eslint . --prune-suppressions`.
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const statusValues = [
+  ...new Set(
+    Object.entries(constants)
+      .filter(([name, value]) => name.startsWith('STATUS_') && typeof value === 'string')
+      .map(([, value]) => escape(value))
+  )
+].join('|');
+const statusLiteral = `Literal[value=/^(${statusValues})$/]`;
+const appCode = ['controllers/**/*.js', 'helpers/**/*.js', 'utils/**/*.js', 'services/**/*.js', 'middleware/**/*.js', 'routes/**/*.js', 'cron.js'];
+
+const codeRules = [
+  {
+    files: appCode,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: `BinaryExpression[operator=/^[!=]==?$/] > ${statusLiteral}`,
+          message: 'Compare against the STATUS_* constant in config/constants.js, not a string.'
+        },
+        {
+          selector: `SwitchCase > ${statusLiteral}.test`,
+          message: 'Use the STATUS_* constant in config/constants.js as the case label.'
+        },
+        {
+          selector: 'Literal[value=700], Literal[value=1100]',
+          message: 'Use the room price constants in config/constants.js.'
+        },
+        {
+          selector: 'CallExpression[callee.property.name=/^(hasMany|hasOne|belongsTo|belongsToMany)$/]',
+          message: 'Define model associations only in models/associations.js.'
+        }
+      ]
+    }
+  },
+  {
+    files: ['controllers/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/config/logger.js'],
+              message: 'Controllers log with req.log, so the line carries the request and user context.'
+            }
+          ]
+        }
+      ]
+    }
+  }
+];
 
 export default [
   {
@@ -43,5 +101,6 @@ export default [
     languageOptions: {
       globals: { ...globals.node, ...globals.es2024, ...globals.jest }
     }
-  }
+  },
+  ...codeRules
 ];
