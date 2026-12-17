@@ -7,6 +7,7 @@ import FlatBooking from './flat_booking.model.js';
 import RoomAllocationPriority from './room_allocation_priority.model.js';
 import RoomBooking from './room_booking.model.js';
 import RoomDb from './roomdb.model.js';
+import RoomBlock from './room_block.model.js';
 import ShibirDb from './shibir_db.model.js';
 import ShibirBookingDb from './shibir_booking_db.model.js';
 import Departments from './departments.model.js';
@@ -254,6 +255,14 @@ RoomBooking.belongsTo(RoomDb, {
   foreignKey: 'roomno',
   targetKey: 'roomno'
 });
+RoomDb.hasMany(RoomBlock, {
+  foreignKey: 'roomno',
+  sourceKey: 'roomno',
+  as: 'blocks',
+  onDelete: 'CASCADE',
+  onUpdate: 'CASCADE'
+});
+RoomBlock.belongsTo(RoomDb, { foreignKey: 'roomno', targetKey: 'roomno' });
 RoomBooking.belongsTo(CardDb, {
   foreignKey: 'cardno',
   targetKey: 'cardno'
@@ -762,6 +771,7 @@ export {
   FoodPhysicalPlate,
   RoomBooking,
   RoomDb,
+  RoomBlock,
   FlatDb,
   FlatBooking,
   TravelDb,
