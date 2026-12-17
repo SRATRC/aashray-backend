@@ -6,6 +6,7 @@ import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import { STATUS_CONFIRMED, STATUS_CASH_COMPLETED, ROOM_STATUS_CHECKEDIN } from '../../config/constants.js';
 
 const STATUS_FILE = path.join(process.cwd(), 'whatsapp_status.json');
+const RESET_FLAG_FILE = path.join(process.cwd(), 'whatsapp_reset.flag');
 
 /**
  * Fetch the current connection status of the WhatsApp service.
@@ -68,6 +69,22 @@ export const getWhatsAppQr = async (req, res) => {
     req.log.error('Failed to get WhatsApp QR code:', err.message);
     return res.status(500).send({ message: 'Error getting WhatsApp QR code' });
   }
+};
+
+/**
+ * Clear the stored WhatsApp session and signal WhatsAppService to generate a fresh QR code.
+ */
+export const resetWhatsAppSession = async (req, res) => {
+  fs.writeFileSync(
+    STATUS_FILE,
+    JSON.stringify({ status: 'connecting', qr: null, updatedAt: new Date().toISOString() }, null, 2)
+  );
+  fs.writeFileSync(RESET_FLAG_FILE, new Date().toISOString());
+
+  req.log.info('whatsapp_session_reset_requested', { username: req.user?.username });
+  return res.status(200).send({
+    message: 'WhatsApp session reset requested. Generating a new QR code...'
+  });
 };
 
 export const fetchGroupReconciliationInternal = async (groupJid, type, event_id) => {

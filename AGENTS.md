@@ -64,6 +64,7 @@ Use [environment configuration](docs/guides/environment-config.md), [test setup]
 | Check disk space, available memory, CPU load, and log sizes | `get_server_health` |
 | Check the deployed commit, tracked file edits, and process settings | `get_deploy_info` |
 | Check active queries, open transactions, database locks, or deadlocks | `get_db_activity` |
+| Read anything else on the server: disk usage by folder, the system journal, services, config files | `run_readonly_command` |
 
 Use the [MCP reference](mcp-server/README.md) for inputs, limits, permissions, secret protection, and checks.
 

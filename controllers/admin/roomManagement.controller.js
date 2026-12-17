@@ -60,6 +60,7 @@ import {
   sendUnifiedEmail
 } from '../helper.js';
 import {
+  assertRoomAvailableForMove,
   bookDayVisit,
   checkRoomAlreadyBooked,
   createFlatBooking,
@@ -83,7 +84,9 @@ import {
   findUnpaidBookingTransaction,
   getPrimaryCheckoutTransaction,
   pickPrimaryCheckoutTransaction,
-  UNPAID_TRANSACTION_STATUSES
+  UNPAID_TRANSACTION_STATUSES,
+  fetchCategoryCredits,
+  fetchCategoryCreditHistory
 } from '../../helpers/transactions.helper.js';
 import { sendDualUserNotifications } from '../../helpers/notification.helper.js';
 import { sendRoomStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp, sendUnifiedWhatsApp, sendLateCheckoutFeeWaivedWhatsApp } from '../../helpers/whatsapp.helper.js';
@@ -1249,6 +1252,9 @@ export const updateRoomBooking = async (req, res) => {
 
   req.log.info('update_room_booking_start', { bookingid, roomno });
 
+  const t = await database.transaction();
+  req.transaction = t;
+
   const booking = await RoomBooking.findOne({
     include: [
       {
@@ -1256,7 +1262,8 @@ export const updateRoomBooking = async (req, res) => {
         attributes: ['issuedto', 'token', 'cardno', 'mobno', 'country']
       }
     ],
-    where: { bookingid }
+    where: { bookingid },
+    transaction: t
   });
 
   if (!booking) {
@@ -1264,13 +1271,7 @@ export const updateRoomBooking = async (req, res) => {
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
 
-  const blockedRoomnos = await fetchBlockedRoomnos(booking.checkin, booking.checkout);
-  if (blockedRoomnos.includes(roomno)) {
-    throw new ApiError(409, `Room ${roomno} is blocked for these dates`);
-  }
-
-  const t = await database.transaction();
-  req.transaction = t;
+  await assertRoomAvailableForMove(booking, roomno, t);
 
   await booking.update(
     {
@@ -2916,8 +2917,6 @@ export const revokeLateCheckoutFee = async (req, res) => {
   }
 };
 
-
-
 export const bulkRoomBooking = async (req, res) => {
   const { checkin_date, checkout_date, floor_pref, bookings } = req.body;
   req.log.info('bulk_room_booking_start', { checkin_date, checkout_date, floor_pref, count: bookings ? bookings.length : 0 });
@@ -3114,13 +3113,13 @@ export const updateAllocationPriority = async (req, res) => {
 
   const updatedBy = req.user?.username || 'ADMIN';
 
-  let record = await RoomAllocationPriority.findOne({ where: { month: monthVal } });
+  let record = await RoomAllocationPriority.findOne({ where: { month: monthVal }, order: [['id', 'ASC']] });
   if (!record) {
     try {
       record = await RoomAllocationPriority.create({ month: monthVal, priority_order: cleanPriorityOrder, updatedBy });
     } catch (err) {
       if (err?.name !== 'SequelizeUniqueConstraintError') throw err;
-      record = await RoomAllocationPriority.findOne({ where: { month: monthVal } });
+      record = await RoomAllocationPriority.findOne({ where: { month: monthVal }, order: [['id', 'ASC']] });
       await record.update({ priority_order: cleanPriorityOrder, updatedBy });
     }
   } else {
@@ -3138,7 +3137,8 @@ export const deleteAllocationPriority = async (req, res) => {
   const monthVal = parseAllocationMonth(month);
 
   const record = await RoomAllocationPriority.findOne({
-    where: { month: monthVal }
+    where: { month: monthVal },
+    order: [['id', 'ASC']]
   });
 
   if (!record) {
@@ -3377,3 +3377,32 @@ export const bulkCancelRoomBlocks = async (req, res) => {
   req.log.info('bulk_cancel_room_blocks_success', { affected: affectedCount });
   return res.status(200).send({ message: `Successfully cancelled current blocks for ${affectedCount} beds`, cancelled: affectedCount });
 };
+
+/**
+ * GET /api/v1/admin/room/credits?search=...
+ * Fetch members holding active room credits or search any card by cardno/name/mobile.
+ */
+export async function fetchRoomCredits(req, res) {
+  const { search } = req.query;
+  req.log.info('fetch_room_credits_start', { search });
+  const result = await fetchCategoryCredits('room', search);
+  return res.status(200).json({
+    success: true,
+    ...result
+  });
+}
+
+/**
+ * GET /api/v1/admin/room/credits/history?cardno=...
+ * Fetch complete room credit ledger for a card.
+ */
+export async function fetchRoomCreditHistory(req, res) {
+  const { cardno } = req.query;
+  req.log.info('fetch_room_credit_history_start', { cardno });
+  const data = await fetchCategoryCreditHistory('room', cardno);
+  return res.status(200).json({
+    success: true,
+    data
+  });
+}
+

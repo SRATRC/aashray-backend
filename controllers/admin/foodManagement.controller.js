@@ -28,7 +28,7 @@ import {
   issueFoodPlate
 } from '../../helpers/foodBooking.helper.js';
 import { findCardByMobno, validateCard } from '../../helpers/card.helper.js';
-import { adminCancelTransaction } from '../../helpers/transactions.helper.js';
+import { adminCancelTransaction, fetchCategoryCredits, fetchCategoryCreditHistory } from '../../helpers/transactions.helper.js';
 import { sendUnifiedWhatsApp } from '../../helpers/whatsapp.helper.js';
 import { sendWhatsAppMessage } from '../../utils/sendWhatsAppMessage.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
@@ -1303,3 +1303,31 @@ export const vendorFoodSummary = async (req, res) => {
     ...result
   });
 };
+
+/**
+ * GET /api/v1/admin/food/credits?search=...
+ * Fetch members holding active food credits or search any card by cardno/name/mobile.
+ */
+export async function fetchFoodCredits(req, res) {
+  const { search } = req.query;
+  req.log.info('fetch_food_credits_start', { search });
+  const result = await fetchCategoryCredits('food', search);
+  return res.status(200).json({
+    success: true,
+    ...result
+  });
+}
+
+/**
+ * GET /api/v1/admin/food/credits/history?cardno=...
+ * Fetch complete food credit ledger for a card.
+ */
+export async function fetchFoodCreditHistory(req, res) {
+  const { cardno } = req.query;
+  req.log.info('fetch_food_credit_history_start', { cardno });
+  const data = await fetchCategoryCreditHistory('food', cardno);
+  return res.status(200).json({
+    success: true,
+    data
+  });
+}
