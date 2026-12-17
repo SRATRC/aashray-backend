@@ -20,7 +20,9 @@ import {
 jest.mock('../../utils/sendMail.js');
 jest.mock('../../utils/sendWhatsAppMessage.js');
 
-// A card only this file uses, so parallel suites never touch its meals.
+// A card only this file uses, so no other suite's cleanup deletes these rows by
+// cardno. Whole-table truncates in other suites (FoodDb, AdminRoles) can still race
+// with these tests when jest runs files in parallel.
 const MEMBER = 'CancelMeals_1';
 let insertedRole = false;
 
