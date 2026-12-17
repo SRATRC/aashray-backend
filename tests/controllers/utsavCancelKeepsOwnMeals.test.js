@@ -10,15 +10,19 @@ import { app, sequelize } from '../../app.js';
 import {
   AdminRoles,
   AdminUsers,
+  CardDb,
   FoodDb,
   UtsavBooking,
   UtsavDb,
   UtsavPackagesDb
 } from '../../models/associations.js';
-import { MUMUKSHU_1 } from '../testConstants.js';
 
 jest.mock('../../utils/sendMail.js');
 jest.mock('../../utils/sendWhatsAppMessage.js');
+
+// A card only this file uses, so parallel suites never touch its meals.
+const MEMBER = 'CancelMeals_1';
+let insertedRole = false;
 
 const day = (n) => moment().add(n, 'days').format('YYYY-MM-DD');
 let adminToken;
@@ -51,7 +55,7 @@ async function setup(status) {
   created.bookings.push(bookingid);
   await UtsavBooking.create({
     bookingid,
-    cardno: MUMUKSHU_1,
+    cardno: MEMBER,
     utsavid: utsav.id,
     packageid: pkg.id,
     arrival: 'self',
@@ -62,8 +66,8 @@ async function setup(status) {
   for (const d of [day(offset), day(offset + 1)]) {
     await FoodDb.create({
       id: uuidv4(),
-      cardno: MUMUKSHU_1,
-      bookedBy: MUMUKSHU_1,
+      cardno: MEMBER,
+      bookedBy: MEMBER,
       date: d,
       breakfast: 1,
       lunch: 1,
@@ -78,21 +82,45 @@ async function setup(status) {
 
 async function mealsLeft() {
   const rows = await FoodDb.findAll({
-    where: { cardno: MUMUKSHU_1, date: [day(offset), day(offset + 1)] }
+    where: { cardno: MEMBER, date: [day(offset), day(offset + 1)] }
   });
   return rows.reduce((s, r) => s + r.breakfast + r.lunch + r.dinner, 0);
 }
 
 beforeAll(async () => {
+  await CardDb.destroy({ where: { cardno: MEMBER } });
+  await CardDb.create({
+    cardno: MEMBER,
+    res_status: 'MUMUKSHU',
+    mobno: 9800000201,
+    issuedto: 'Cancel Meals Member',
+    gender: 'M',
+    dob: '1980-01-01',
+    email: 'test@example.com',
+    idType: 'AADHAR',
+    idNo: '123456789012',
+    address: 'x',
+    country: 'India',
+    state: 'Maharashtra',
+    city: 'Pune',
+    pin: '411001',
+    centre: 'Pune',
+    status: 'offprem',
+    updatedBy: 'test'
+  });
   const admin = await AdminUsers.create({
     username: `cancel_meals_admin_${Date.now()}`,
     password: 'x',
     status: 'active',
     updatedBy: 'test'
   });
-  await sequelize.query(
-    "INSERT IGNORE INTO roles (name, status, updatedBy, createdAt, updatedAt) VALUES ('superAdmin', 'active', 'test', NOW(), NOW())"
-  );
+  const [existing] = await sequelize.query("SELECT name FROM roles WHERE name = 'superAdmin'");
+  if (!existing.length) {
+    await sequelize.query(
+      "INSERT INTO roles (name, status, updatedBy, createdAt, updatedAt) VALUES ('superAdmin', 'active', 'test', NOW(), NOW())"
+    );
+    insertedRole = true;
+  }
   adminId = admin.id;
   await AdminRoles.create({
     user_id: admin.id,
@@ -107,7 +135,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await FoodDb.destroy({ where: { cardno: MUMUKSHU_1 } });
+  await FoodDb.destroy({ where: { cardno: MEMBER } });
 });
 
 describe('member app cancel', () => {
@@ -115,7 +143,7 @@ describe('member app cancel', () => {
     const { bookingid } = await setup('waiting');
     const res = await request(app)
       .delete('/api/v1/utsav/booking')
-      .send({ cardno: MUMUKSHU_1, bookingid });
+      .send({ cardno: MEMBER, bookingid });
     expect(res.status).toBe(200);
     expect(await mealsLeft()).toBe(6);
   });
@@ -124,7 +152,7 @@ describe('member app cancel', () => {
     const { bookingid } = await setup('confirmed');
     const res = await request(app)
       .delete('/api/v1/utsav/booking')
-      .send({ cardno: MUMUKSHU_1, bookingid });
+      .send({ cardno: MEMBER, bookingid });
     expect(res.status).toBe(200);
     expect(await mealsLeft()).toBe(0);
   });
@@ -153,12 +181,14 @@ describe('staff panel cancel', () => {
 });
 
 afterAll(async () => {
-  await FoodDb.destroy({ where: { cardno: MUMUKSHU_1 } });
+  await FoodDb.destroy({ where: { cardno: MEMBER } });
   await UtsavBooking.destroy({ where: { bookingid: created.bookings } });
   await UtsavPackagesDb.destroy({ where: { utsavid: created.utsavs } });
   await UtsavDb.destroy({ where: { id: created.utsavs } });
   await AdminRoles.destroy({ where: { user_id: adminId } });
   await AdminUsers.destroy({ where: { id: adminId } });
+  if (insertedRole) await sequelize.query("DELETE FROM roles WHERE name = 'superAdmin'");
+  await CardDb.destroy({ where: { cardno: MEMBER } });
   await new Promise((r) => setTimeout(r, 1500));
   await sequelize.close();
 });
