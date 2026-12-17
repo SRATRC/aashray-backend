@@ -38,7 +38,7 @@ Once each needed prerequisite passes, proceed to the task. You only need the one
 The QA DB is Aiven MySQL and requires TLS. Use the bundled runner — it loads creds + the CA cert from `.env.qa` and enforces read-only:
 
 ```bash
-node --env-file=.env.qa .claude/skills/aashray-qa/qa-db.mjs "SELECT id, name FROM users LIMIT 5"
+node --env-file=.env.qa .claude/skills/aashray-qa/qa-db.mjs "SELECT cardno, issuedto FROM card_db LIMIT 5"
 ```
 
 - Only `SELECT / SHOW / DESCRIBE / EXPLAIN` run; writes and multi-statement (`;`) queries are refused. Unbounded `SELECT`s are auto-capped at 1000 rows.
@@ -58,7 +58,7 @@ To trace one request end-to-end, filter logs by its `correlationId` (every backe
 
 ## 3. Hit the QA / PR API
 
-Smoke-test endpoints with `curl` against the URL from the table, e.g. `curl -s https://aashray-backend-pr-285.onrender.com/health`. Use the PR URL when the user names a PR; otherwise the base QA URL.
+Smoke-test endpoints with `curl` against the URL from the table, e.g. `curl -s https://aashray-backend-pr-285.onrender.com/api/health`. Use the PR URL when the user names a PR; otherwise the base QA URL.
 
 ## 4. Deploy status
 
