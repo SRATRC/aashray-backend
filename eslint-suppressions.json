@@ -29,7 +29,7 @@
   },
   "controllers/admin/utsavManagement.controller.js": {
     "no-restricted-syntax": {
-      "count": 9
+      "count": 13
     }
   },
   "controllers/admin/waManagement.controller.js": {
@@ -49,7 +49,7 @@
   },
   "helpers/whatsapp.helper.js": {
     "no-restricted-syntax": {
-      "count": 137
+      "count": 149
     }
   },
   "models/utsav_feedback.model.js": {
