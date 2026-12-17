@@ -21,7 +21,8 @@ import {
   SENIOR_CITIZEN_MIN_AGE,
   ROOM_ZONES,
   ROOM_BLOCKED,
-  ERR_ROOM_NOT_FOUND
+  ERR_ROOM_NOT_FOUND,
+  ROOM_STATUS_AVAILABLE
 } from '../config/constants.js';
 import {
   RoomAllocationPriority,
@@ -468,7 +469,7 @@ function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId 
 async function lockRoomIfFree(roomno, checkin, checkout, t) {
   const room = await RoomDb.findOne({
     attributes: ['roomno'],
-    where: { roomno, roomstatus: STATUS_AVAILABLE },
+    where: { roomno, roomstatus: ROOM_STATUS_AVAILABLE },
     transaction: t,
     lock: t.LOCK.UPDATE
   });
@@ -478,7 +479,8 @@ async function lockRoomIfFree(roomno, checkin, checkout, t) {
 }
 
 export async function assertRoomAvailableForMove(booking, roomno, t) {
-  if (roomno === 'NA') return;
+  if (!roomno) throw new ApiError(400, 'roomno is required');
+  if (roomno === 'NA' || roomno === booking.roomno) return;
 
   const room = await RoomDb.findOne({
     where: { roomno },
@@ -491,17 +493,26 @@ export async function assertRoomAvailableForMove(booking, roomno, t) {
   if (room.roomstatus === ROOM_BLOCKED) {
     throw new ApiError(409, `Room ${roomno} is blocked`);
   }
-  if (room.gender.slice(-1) !== booking.gender.slice(-1)) {
-    throw new ApiError(
-      400,
-      `Room ${roomno} is for ${room.gender.slice(-1) === 'M' ? 'men' : 'women'}`
-    );
+  const roomSex = room.gender.slice(-1);
+  const bookingSex = booking.gender.slice(-1);
+  if (roomSex !== 'M' && roomSex !== 'F') {
+    throw new ApiError(400, `Room ${roomno} cannot be assigned to a booking`);
+  }
+  if (bookingSex !== 'M' && bookingSex !== 'F') {
+    throw new ApiError(400, 'This booking is not a room stay, so it cannot be given a room');
+  }
+  if (roomSex !== bookingSex) {
+    throw new ApiError(400, `Room ${roomno} is for ${roomSex === 'M' ? 'men' : 'women'}`);
   }
 
+  const clashCheckout =
+    booking.checkin === booking.checkout
+      ? moment(booking.checkin).add(1, 'day').format('YYYY-MM-DD')
+      : booking.checkout;
   const clash = await findClashingRoomBooking(
     roomno,
     booking.checkin,
-    booking.checkout,
+    clashCheckout,
     t,
     booking.bookingid
   );
