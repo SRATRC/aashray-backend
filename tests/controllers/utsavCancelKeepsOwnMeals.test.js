@@ -22,12 +22,14 @@ jest.mock('../../utils/sendWhatsAppMessage.js');
 
 const day = (n) => moment().add(n, 'days').format('YYYY-MM-DD');
 let adminToken;
+let adminId;
 let offset = 70;
+const created = { utsavs: [], bookings: [] };
 
 async function setup(status) {
   offset += 10;
   const utsav = await UtsavDb.create({
-    name: `Probe Utsav ${offset}`,
+    name: `Cancel Meals Test Utsav ${offset}`,
     start_date: day(offset),
     end_date: day(offset + 2),
     month: moment().add(offset, 'days').month(),
@@ -42,9 +44,11 @@ async function setup(status) {
     start_date: day(offset),
     end_date: day(offset + 2),
     amount: 1000,
-    updatedBy: 'probe'
+    updatedBy: 'test'
   });
+  created.utsavs.push(utsav.id);
   const bookingid = uuidv4();
+  created.bookings.push(bookingid);
   await UtsavBooking.create({
     bookingid,
     cardno: MUMUKSHU_1,
@@ -52,7 +56,7 @@ async function setup(status) {
     packageid: pkg.id,
     arrival: 'self',
     status,
-    updatedBy: 'probe'
+    updatedBy: 'test'
   });
   // The member's meals on the package days (own, or utsav-issued if seated).
   for (const d of [day(offset), day(offset + 1)]) {
@@ -66,7 +70,7 @@ async function setup(status) {
       dinner: 1,
       spicy: 0,
       hightea: 'NONE',
-      updatedBy: 'probe'
+      updatedBy: 'test'
     });
   }
   return { utsav, bookingid };
@@ -80,24 +84,21 @@ async function mealsLeft() {
 }
 
 beforeAll(async () => {
-  await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
-  await FoodDb.truncate();
-  await UtsavBooking.truncate();
-  await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
   const admin = await AdminUsers.create({
-    username: `probe_admin_${Date.now()}`,
+    username: `cancel_meals_admin_${Date.now()}`,
     password: 'x',
     status: 'active',
-    updatedBy: 'probe'
+    updatedBy: 'test'
   });
   await sequelize.query(
-    "INSERT IGNORE INTO roles (name, status, updatedBy, createdAt, updatedAt) VALUES ('superAdmin', 'active', 'probe', NOW(), NOW())"
+    "INSERT IGNORE INTO roles (name, status, updatedBy, createdAt, updatedAt) VALUES ('superAdmin', 'active', 'test', NOW(), NOW())"
   );
+  adminId = admin.id;
   await AdminRoles.create({
     user_id: admin.id,
     role_name: 'superAdmin',
     status: 'active',
-    updatedBy: 'probe'
+    updatedBy: 'test'
   });
   adminToken = jwt.sign(
     { user: { id: admin.id, username: admin.username } },
@@ -152,6 +153,12 @@ describe('staff panel cancel', () => {
 });
 
 afterAll(async () => {
+  await FoodDb.destroy({ where: { cardno: MUMUKSHU_1 } });
+  await UtsavBooking.destroy({ where: { bookingid: created.bookings } });
+  await UtsavPackagesDb.destroy({ where: { utsavid: created.utsavs } });
+  await UtsavDb.destroy({ where: { id: created.utsavs } });
+  await AdminRoles.destroy({ where: { user_id: adminId } });
+  await AdminUsers.destroy({ where: { id: adminId } });
   await new Promise((r) => setTimeout(r, 1500));
   await sequelize.close();
 });

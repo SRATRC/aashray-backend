@@ -12,20 +12,22 @@ jest.mock('../../utils/sendWhatsAppMessage.js');
 jest.mock('../../utils/sendMail.js');
 
 const date = moment().add(20, 'days').format('YYYY-MM-DD');
-const PR = 'Probe_PR';
-const MEM = 'Probe_MEM';
-const GST = 'Probe_GST';
+const PR = 'FoodWa_PR';
+const MEM = 'FoodWa_MEM';
+const GST = 'FoodWa_GST';
+
+const PHONES = { [PR]: 9800000101, [MEM]: 9800000102, [GST]: 9800000103 };
 
 async function card(cardno, res_status) {
   await CardDb.destroy({ where: { cardno } });
   await CardDb.create({
     cardno,
     res_status,
-    mobno: 9800000000 + Math.floor(Math.random() * 99999),
+    mobno: PHONES[cardno],
     issuedto: `${cardno} Name`,
     gender: 'M',
     dob: '1980-01-01',
-    email: 'probe@example.com',
+    email: 'test@example.com',
     idType: 'AADHAR',
     idNo: '123456789012',
     address: 'x',
@@ -35,7 +37,7 @@ async function card(cardno, res_status) {
     pin: '411001',
     centre: 'Pune',
     status: 'offprem',
-    updatedBy: 'probe'
+    updatedBy: 'test'
   });
 }
 

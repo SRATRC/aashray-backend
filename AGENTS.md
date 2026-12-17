@@ -1,12 +1,18 @@
 # Aashray Backend agent rules
 
-Code rules are checked by `npm run lint:undef`. This file holds only what a check cannot catch.
+Most code rules are checked by `npm run lint:undef`. This file holds only what no check catches yet.
 
 ## Branches and changes
 
 - Branch from `dev` and target `dev`. `main` is production; it changes only by merging `dev`.
 - Do not commit or push unless the user explicitly asks.
 - Run a migration rollback or `npm run logs:clean` only when the user asks.
+- After a change, run `npm run lint:undef` and the tests that cover it. CI runs neither.
+
+## Code rules no check covers
+
+- Inside a request transaction, pass `{ transaction: req.transaction }` to every Sequelize call. A missed one writes outside the transaction and survives a rollback.
+- Wrap controllers in `catchAsync()`; it rolls back `req.transaction` on an error.
 
 ## Live environments
 

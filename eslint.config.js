@@ -1,6 +1,7 @@
-// Undefined-name check, run by `npm run lint:undef` (and before `npm test`).
-// It only catches names that are used but never defined or imported, which
-// throw a ReferenceError only when that code path runs. No style rules.
+// Run by `npm run lint:undef` (and before `npm test`). Two parts, no style rules:
+// 1. Undefined names: used but never defined or imported, which throw a
+//    ReferenceError only when that code path runs.
+// 2. Code rules (codeRules below), formerly prose in AGENTS.md.
 // A wrong name in a static import needs no rule: ES modules refuse to load,
 // so the server fails at start-up.
 import globals from 'globals';
@@ -8,21 +9,23 @@ import * as constants from './config/constants.js';
 
 // Code rules that used to be prose in AGENTS.md. Violations that already
 // existed are listed in eslint-suppressions.json, so only new ones fail.
-// After fixing old ones, run `npx eslint . --prune-suppressions`.
+// After fixing old ones, run `npx eslint . --prune-suppressions` to shrink the list.
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const statusValues = [
   ...new Set(
     Object.entries(constants)
-      .filter(([name, value]) => name.startsWith('STATUS_') && typeof value === 'string')
+      // 'rejected' is skipped: Promise.allSettled results use the same word.
+      .filter(([name, value]) => name.startsWith('STATUS_') && typeof value === 'string' && value !== 'rejected')
       .map(([, value]) => escape(value))
   )
 ].join('|');
 const statusLiteral = `Literal[value=/^(${statusValues})$/]`;
-const appCode = ['controllers/**/*.js', 'helpers/**/*.js', 'utils/**/*.js', 'services/**/*.js', 'middleware/**/*.js', 'routes/**/*.js', 'cron.js'];
+const appCode = ['models/**/*.js', 'controllers/**/*.js', 'helpers/**/*.js', 'utils/**/*.js', 'services/**/*.js', 'middleware/**/*.js', 'routes/**/*.js', 'cron.js'];
 
 const codeRules = [
   {
     files: appCode,
+    ignores: ['models/associations.js'],
     rules: {
       'no-restricted-syntax': [
         'error',
