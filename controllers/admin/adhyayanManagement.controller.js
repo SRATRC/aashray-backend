@@ -23,7 +23,8 @@ import {
   ERR_BOOKING_ALREADY_CANCELLED,
   ERR_ADHYAYAN_NO_SEATS_AVAILABLE,
   MSG_FETCH_SUCCESSFUL,
-  RESEARCH_CENTRE
+  RESEARCH_CENTRE,
+  STATUS_RESIDENT
 } from '../../config/constants.js';
 import {
   adminCancelTransaction,
@@ -1731,6 +1732,8 @@ export const fetchPastAdhyayanAttendanceReport = async (req, res) => {
       'End Date': item.end_date,
       Days: item.no_of_days,
       'Total Registered': item.total_registered,
+      'Registered (PR)': item.total_registered_pr,
+      'Registered (Non-PR)': item.total_registered_non_pr,
       'Regular Sessions': item.regular?.has_attendance_data ? item.regular.total_sessions : 'N/A',
       'Reg Full Attended': item.regular?.has_attendance_data ? item.regular.total_attended : 'N/A',
       'Reg Partially Attended': item.regular?.has_attendance_data ? item.regular.total_partial : 'N/A',
@@ -1740,6 +1743,29 @@ export const fetchPastAdhyayanAttendanceReport = async (req, res) => {
       'MV Partially Attended': item.mv?.has_attendance_data ? item.mv.total_partial : 'N/A',
       'MV Absent': item.mv?.has_attendance_data ? item.mv.total_absent : 'N/A'
     }));
+
+    if (rows.length > 0) {
+      const sumNum = (key) => rows.reduce((acc, r) => acc + (typeof r[key] === 'number' ? r[key] : 0), 0);
+      rows.push({
+        'Shibir ID': '',
+        Topic: 'TOTAL',
+        Speaker: '',
+        'Start Date': '',
+        'End Date': '',
+        Days: '',
+        'Total Registered': sumNum('Total Registered'),
+        'Registered (PR)': sumNum('Registered (PR)'),
+        'Registered (Non-PR)': sumNum('Registered (Non-PR)'),
+        'Regular Sessions': '',
+        'Reg Full Attended': sumNum('Reg Full Attended'),
+        'Reg Partially Attended': sumNum('Reg Partially Attended'),
+        'Reg Absent': sumNum('Reg Absent'),
+        'MV Sessions': '',
+        'MV Full Attended': sumNum('MV Full Attended'),
+        'MV Partially Attended': sumNum('MV Partially Attended'),
+        'MV Absent': sumNum('MV Absent')
+      });
+    }
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -1806,9 +1832,12 @@ export const fetchPastAdhyayanParticipantsReport = async (req, res) => {
     });
 
     const wb = XLSX.utils.book_new();
+    const isPR = (p) => String(p.res_status || '').trim().toUpperCase() === STATUS_RESIDENT;
 
     if (type === 'complete') {
       const allParticipants = result.participants;
+      const prCount = allParticipants.filter(isPR).length;
+      const nonPrCount = allParticipants.length - prCount;
       const fullAttended = allParticipants.filter((p) => p.category === 'Full Attended');
       const partialAttended = allParticipants.filter((p) => p.category === 'Partially Attended');
       const absent = allParticipants.filter((p) => p.category === 'Absent');
@@ -1863,8 +1892,8 @@ export const fetchPastAdhyayanParticipantsReport = async (req, res) => {
       const sheetData = [
         ['Adhyayan Attendance Report', '', '', `View: ${modeLabel}`],
         [],
-        ['Topic', result.shibir.name || '', '', 'Total Registered', allParticipants.length],
-        ['Speaker', result.shibir.speaker || '', '', 'Full Attended', fullAttended.length],
+        ['Topic', result.shibir.name || '', '', 'Total Registered', allParticipants.length, 'PR', prCount],
+        ['Speaker', result.shibir.speaker || '', '', 'Full Attended', fullAttended.length, 'Non-PR', nonPrCount],
         ['Dates', `${result.shibir.start_date} to ${result.shibir.end_date}`, '', 'Partially Attended', partialAttended.length],
         [sessionsLabel, sessionsValue, '', 'Absent', absent.length],
         [],
@@ -1930,7 +1959,11 @@ export const fetchPastAdhyayanParticipantsReport = async (req, res) => {
       return res.send(buffer);
     }
 
+    const prCount = result.participants.filter(isPR).length;
+    const nonPrCount = result.participants.length - prCount;
     const rows = [
+      ['Total Participants', result.participants.length, 'PR', prCount, 'Non-PR', nonPrCount],
+      [],
       ['#', 'Card No', 'Name', 'Mobile', 'Center', 'Gender', 'Resident Status', 'Attendance Summary']
     ];
 

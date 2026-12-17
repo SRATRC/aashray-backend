@@ -12,6 +12,7 @@ import { Op, QueryTypes, fn, col } from 'sequelize';
 import database from '../../config/database.js';
 import XLSX from 'xlsx';
 import moment from 'moment';
+import { getCreditTransactionsByCard } from '../../helpers/transactions.helper.js';
 
 const FOOD_CATEGORIES = ['food', 'breakfast', 'lunch', 'dinner'];
 
@@ -797,78 +798,7 @@ export const fetchCreditTransactions = async (req, res) => {
     });
   }
 
-  // Fetch all transactions relevant to this cardno (from all categories)
-  const allTransactions = await Transactions.findAll({
-    where: {
-      cardno,
-      [Op.or]: [
-        { status: 'credited' },
-        {
-          status: 'completed',
-          description: { [Op.like]: '%credits used:%' }
-        }
-      ]
-    },
-    order: [['createdAt', 'ASC']],
-    raw: true
-  });
-
-  let remainingCredits = 0;
-  const formatted = [];
-
-  for (const t of allTransactions) {
-    const actualCategory = t.category;
-    const isUsed =
-      t.status === 'completed' &&
-      t.description?.toLowerCase().includes('credits used');
-
-    const isMeal = (cat) => ['breakfast', 'lunch', 'dinner'].includes(cat);
-
-    const categoryMatch = (actualCategory, queryCategory) => {
-      if (queryCategory === 'food') return isMeal(actualCategory);
-      return actualCategory === queryCategory;
-    };
-
-    if (t.status === 'credited' && categoryMatch(actualCategory, category)) {
-      remainingCredits += t.amount;
-
-      formatted.push({
-        cardno: t.cardno,
-        bookingid: t.bookingid,
-        razorpay_order_id: t.razorpay_order_id || null,
-        date: t.updatedAt || t.createdAt,
-        credited_amount: t.amount,
-        credits_used: null,
-        amount_paid: 0,
-        transaction_type: 'CREDITED',
-        remaining_credit: remainingCredits
-      });
-    }
-    // Case 2: Used credits
-    else if (isUsed) {
-      const match = t.description?.match(/credits used:\s*(\d+)/i);
-      const used = match ? parseInt(match[1]) : 0;
-
-      const isFlatBooking = actualCategory === 'flat';
-      const deductFromCategory = isFlatBooking ? 'room' : actualCategory;
-
-      if (categoryMatch(deductFromCategory, category)) {
-        remainingCredits -= used;
-
-        formatted.push({
-          cardno: t.cardno,
-          bookingid: t.bookingid,
-          razorpay_order_id: t.razorpay_order_id || null,
-          date: t.createdAt,
-          credited_amount: null,
-          credits_used: used,
-          amount_paid: t.amount || 0,
-          transaction_type: 'USED',
-          remaining_credit: remainingCredits
-        });
-      }
-    }
-  }
+  const { formatted } = await getCreditTransactionsByCard(cardno, category);
 
   req.log.info('fetch_credit_transactions_by_card_success', { cardno, category, count: formatted.length });
   return res.status(200).json({
