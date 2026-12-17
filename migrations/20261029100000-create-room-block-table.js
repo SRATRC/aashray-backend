@@ -69,7 +69,7 @@ module.exports = {
       FROM roomdb r
       WHERE r.roomstatus = 'blocked'
         AND NOT EXISTS (
-          SELECT 1 FROM room_block b WHERE b.roomno = r.roomno AND b.status = 'active'
+          SELECT 1 FROM room_block b WHERE b.roomno = r.roomno AND b.status = 'active' AND b.end_date IS NULL
         )
     `);
   },

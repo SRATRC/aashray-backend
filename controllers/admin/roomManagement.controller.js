@@ -1483,13 +1483,26 @@ export const blockRoom = async (req, res) => {
         [Sequelize.Op.like]: `${req.params.roomno}%`
       },
       roomstatus: { [Sequelize.Op.not]: ROOM_BLOCKED }
-    }
+    },
+    transaction: t,
+    lock: t.LOCK.UPDATE
   });
 
   if (rooms.length == 0) {
     req.log.warn('block_room_not_found', { roomno: req.params.roomno });
     throw new ApiError(400, ERR_ROOM_NOT_FOUND);
   }
+
+  const permanentBlocks = await RoomBlock.findAll({
+    attributes: ['roomno'],
+    where: {
+      roomno: { [Op.in]: rooms.map((r) => r.roomno) },
+      status: ROOM_BLOCK_ACTIVE,
+      end_date: null
+    },
+    transaction: t
+  });
+  const hasPermanentBlock = new Set(permanentBlocks.map((b) => b.roomno));
 
   const today = todayInIndia();
   for (const room of rooms) {
@@ -1500,6 +1513,7 @@ export const blockRoom = async (req, res) => {
       },
       { transaction: t }
     );
+    if (hasPermanentBlock.has(room.roomno)) continue;
     await RoomBlock.create(
       {
         roomno: room.roomno,
@@ -3234,6 +3248,13 @@ export const createRoomBlock = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
 
+  await RoomDb.findAll({
+    attributes: ['roomno'],
+    where: { roomno: { [Op.in]: roomsToBlock.map((r) => r.roomno) } },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+
   const windowEnd = effectiveEndDate || '9999-12-31';
 
   const overlappingBookings = await RoomBooking.findAll({
@@ -3257,8 +3278,8 @@ export const createRoomBlock = async (req, res) => {
     where: {
       roomno: { [Op.in]: roomsToBlock.map((r) => r.roomno) },
       status: ROOM_BLOCK_ACTIVE,
-      start_date,
-      end_date: effectiveEndDate
+      end_date: effectiveEndDate,
+      ...(effectiveEndDate !== null && { start_date })
     },
     transaction: t
   });
