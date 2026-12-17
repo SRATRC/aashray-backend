@@ -24,8 +24,10 @@ import {
   cancelMultipleMeals,
   bulkIssuePlate,
   getMealCountByMobile,
-  vendorFoodSummary
-  } from '../../controllers/admin/foodManagement.controller.js';
+  vendorFoodSummary,
+  fetchFoodCredits,
+  fetchFoodCreditHistory
+} from '../../controllers/admin/foodManagement.controller.js';
 import { ROLE_SUPER_ADMIN, ROLE_FOOD_ADMIN, ROLE_SMILESTONES_ADMIN, ROLE_FOOD_PLATE_ADMIN } from '../../config/constants.js';
 import CatchAsync from '../../utils/CatchAsync.js';
 
@@ -66,5 +68,8 @@ router.delete('/menu', authorizeFoodAdmin, CatchAsync(deleteMenu));
 router.post('/menu/bulk', authorizeFoodAdmin, CatchAsync(addBulkMenu));
 
 router.get('/vendor-summary', authorizeFoodAdmin, CatchAsync(vendorFoodSummary));
+
+router.get('/credits', authorizeFoodAdmin, CatchAsync(fetchFoodCredits));
+router.get('/credits/history', authorizeFoodAdmin, CatchAsync(fetchFoodCreditHistory));
 
 export default router;

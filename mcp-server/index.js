@@ -17,13 +17,14 @@ if (!DB.user || !DB.password) {
   process.exit(1);
 }
 
-const server = createServer();
-
 const app = express();
 app.use(express.json());
 app.use(bearerAuth);
 
 app.post('/mcp', async (req, res) => {
+  // One server per request: a server holds a single transport, so a shared one fails every
+  // call that arrives while another is still running (a command can run for two minutes).
+  const server = createServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   try {
     await server.connect(transport);

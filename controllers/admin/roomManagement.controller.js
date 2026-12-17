@@ -79,7 +79,9 @@ import {
   findUnpaidBookingTransaction,
   getPrimaryCheckoutTransaction,
   pickPrimaryCheckoutTransaction,
-  UNPAID_TRANSACTION_STATUSES
+  UNPAID_TRANSACTION_STATUSES,
+  fetchCategoryCredits,
+  fetchCategoryCreditHistory
 } from '../../helpers/transactions.helper.js';
 import { sendDualUserNotifications } from '../../helpers/notification.helper.js';
 import { sendRoomStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp, sendUnifiedWhatsApp, sendLateCheckoutFeeWaivedWhatsApp } from '../../helpers/whatsapp.helper.js';
@@ -2863,8 +2865,6 @@ export const revokeLateCheckoutFee = async (req, res) => {
   }
 };
 
-
-
 export const bulkRoomBooking = async (req, res) => {
   const { checkin_date, checkout_date, floor_pref, bookings } = req.body;
   req.log.info('bulk_room_booking_start', { checkin_date, checkout_date, floor_pref, count: bookings ? bookings.length : 0 });
@@ -3095,3 +3095,32 @@ export const deleteAllocationPriority = async (req, res) => {
   await record.destroy();
   return res.status(200).send({ message: 'Allocation priority rule removed successfully' });
 };
+
+/**
+ * GET /api/v1/admin/room/credits?search=...
+ * Fetch members holding active room credits or search any card by cardno/name/mobile.
+ */
+export async function fetchRoomCredits(req, res) {
+  const { search } = req.query;
+  req.log.info('fetch_room_credits_start', { search });
+  const result = await fetchCategoryCredits('room', search);
+  return res.status(200).json({
+    success: true,
+    ...result
+  });
+}
+
+/**
+ * GET /api/v1/admin/room/credits/history?cardno=...
+ * Fetch complete room credit ledger for a card.
+ */
+export async function fetchRoomCreditHistory(req, res) {
+  const { cardno } = req.query;
+  req.log.info('fetch_room_credit_history_start', { cardno });
+  const data = await fetchCategoryCreditHistory('room', cardno);
+  return res.status(200).json({
+    success: true,
+    data
+  });
+}
+

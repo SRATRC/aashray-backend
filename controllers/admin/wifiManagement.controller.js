@@ -291,8 +291,8 @@ export const updatePermanentCodeRequest = async (req, res) => {
       admin_comments
     };
 
-    // Assign code only when approving a record without one
-    if (action === STATUS_APPROVED && checkAlreadyrequested.code == null) {
+    // Assign or update code when approving if a permanent_code is provided
+    if (action === STATUS_APPROVED && permanent_code) {
       updateData.code = permanent_code;
     }
 
