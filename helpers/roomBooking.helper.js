@@ -595,6 +595,9 @@ export async function bookFlatForMumukshus(
   if (await checkFlatAlreadyBooked(startDay, endDay, mumukshus)) {
     throw new ApiError(400, ERR_FLAT_ALREADY_BOOKED);
   }
+  if (await checkRoomAlreadyBooked(startDay, endDay, ...mumukshus)) {
+    throw new ApiError(400, ERR_ROOM_ALREADY_BOOKED);
+  }
 
   const nights = await calculateNights(startDay, endDay);
   const manualRCBlock = await getManualRCBlockForFlat(startDay, endDay);
@@ -763,6 +766,9 @@ export async function checkRoomAvailabilityForMumukshus(
   if (await checkRoomAlreadyBooked(checkin_date, checkout_date, ...mumukshus)) {
     throw new ApiError(400, ERR_ROOM_ALREADY_BOOKED);
   }
+  if (await checkFlatAlreadyBooked(checkin_date, checkout_date, mumukshus)) {
+    throw new ApiError(400, ERR_FLAT_ALREADY_BOOKED);
+  }
 
   const dateRangesByMumukshu = await getDateRangesDuringUtsav(
     mumukshus,
@@ -909,6 +915,9 @@ export async function checkFlatAvailabilityForMumukshus(
 
   if (await checkFlatAlreadyBooked(checkin_date, checkout_date, mumukshus)) {
     throw new ApiError(400, ERR_FLAT_ALREADY_BOOKED);
+  }
+  if (await checkRoomAlreadyBooked(checkin_date, checkout_date, ...mumukshus)) {
+    throw new ApiError(400, ERR_ROOM_ALREADY_BOOKED);
   }
 
   const nights = await calculateNights(checkin_date, checkout_date);

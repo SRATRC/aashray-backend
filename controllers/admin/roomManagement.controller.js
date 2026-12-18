@@ -504,6 +504,16 @@ export const cancelFlatBooking = async (req, res) => {
     { transaction: t }
   );
 
+  const transaction = await Transactions.findOne({
+    where: { bookingid: booking.bookingid, category: TYPE_FLAT },
+    transaction: t
+  });
+  if (transaction) {
+    const payerCardno = transaction.cardno || booking.bookedBy || booking.cardno;
+    const payerCard = await validateCard(payerCardno);
+    await adminCancelTransaction(req.user, payerCard, transaction, t);
+  }
+
   await t.commit();
   req.log.info('cancel_flat_booking_success', { bookingid: booking.bookingid, cardno: booking.cardno });
 
