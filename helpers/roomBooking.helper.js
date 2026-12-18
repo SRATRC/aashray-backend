@@ -17,7 +17,10 @@ import {
   ERR_FLAT_ALREADY_BOOKED,
   HOLD_REASON,
   ROLLING_WINDOW_NIGHT_LIMIT,
-  RESEARCH_CENTRE
+  RESEARCH_CENTRE,
+  ROOM_BLOCKED,
+  ERR_ROOM_NOT_FOUND,
+  ROOM_STATUS_AVAILABLE
 } from '../config/constants.js';
 import {
   RoomBooking,
@@ -254,8 +257,8 @@ export async function findRoom(
       roomno: { [Sequelize.Op.notIn]: excludeRooms }
     });
   }
- 
-  return RoomDb.findOne({
+
+  const query = {
     attributes: ['roomno'],
     where: whereConditions,
     order: [
@@ -269,11 +272,92 @@ export async function findRoom(
       reqCheckout: checkout,  // Your variable for the requested check-out
       excludeStatus1: 'cancelled',           // Statuses that mean the room is actually free
       excludeStatus2: 'admin cancelled'
+    }
+  };
+
+  if (!t) {
+    return RoomDb.findOne({ ...query, limit: 1 });
+  }
+
+  const candidates = await RoomDb.findAll({ ...query, transaction: t });
+  for (const candidate of candidates) {
+    const room = await lockRoomIfFree(candidate.roomno, checkin, checkout, t);
+    if (room) return room;
+  }
+  return null;
+}
+
+function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId = null) {
+  return RoomBooking.findOne({
+    attributes: ['bookingid', 'checkin', 'checkout'],
+    where: {
+      roomno,
+      checkout: { [Sequelize.Op.gt]: checkin },
+      checkin: { [Sequelize.Op.lt]: checkout },
+      status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] },
+      ...(excludeBookingId && { bookingid: { [Sequelize.Op.ne]: excludeBookingId } })
     },
     transaction: t,
-    lock: t ? t.LOCK.UPDATE : undefined,
-    limit: 1
+    lock: t.LOCK.UPDATE
   });
+}
+
+async function lockRoomIfFree(roomno, checkin, checkout, t) {
+  const room = await RoomDb.findOne({
+    attributes: ['roomno'],
+    where: { roomno, roomstatus: ROOM_STATUS_AVAILABLE },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!room) return null;
+  const clash = await findClashingRoomBooking(roomno, checkin, checkout, t);
+  return clash ? null : room;
+}
+
+export async function assertRoomAvailableForMove(booking, roomno, t) {
+  if (!roomno) throw new ApiError(400, 'roomno is required');
+  if (roomno === 'NA' || roomno === booking.roomno) return;
+
+  const room = await RoomDb.findOne({
+    where: { roomno },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!room) {
+    throw new ApiError(404, ERR_ROOM_NOT_FOUND);
+  }
+  if (room.roomstatus === ROOM_BLOCKED) {
+    throw new ApiError(409, `Room ${roomno} is blocked`);
+  }
+  const roomSex = room.gender.slice(-1);
+  const bookingSex = booking.gender.slice(-1);
+  if (roomSex !== 'M' && roomSex !== 'F') {
+    throw new ApiError(400, `Room ${roomno} cannot be assigned to a booking`);
+  }
+  if (bookingSex !== 'M' && bookingSex !== 'F') {
+    throw new ApiError(400, 'This booking is not a room stay, so it cannot be given a room');
+  }
+  if (roomSex !== bookingSex) {
+    throw new ApiError(400, `Room ${roomno} is for ${roomSex === 'M' ? 'men' : 'women'}`);
+  }
+
+  const clashCheckout =
+    booking.checkin === booking.checkout
+      ? moment(booking.checkin).add(1, 'day').format('YYYY-MM-DD')
+      : booking.checkout;
+  const clash = await findClashingRoomBooking(
+    roomno,
+    booking.checkin,
+    clashCheckout,
+    t,
+    booking.bookingid
+  );
+  if (clash) {
+    throw new ApiError(
+      409,
+      `Room ${roomno} is already booked from ${clash.checkin} to ${clash.checkout}`
+    );
+  }
 }
 
 export async function findAllRooms(checkin, checkout, room_type, gender) {
@@ -849,7 +933,8 @@ export async function checkRoomAvailabilityForMumukshus(
             range.end,
             roomType,
             gender,
-            assignedRooms
+            assignedRooms,
+            t
           );
           if (roomno) {
             status = STATUS_AVAILABLE;

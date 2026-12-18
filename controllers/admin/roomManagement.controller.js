@@ -52,6 +52,7 @@ import {
   sendUnifiedEmail
 } from '../helper.js';
 import {
+  assertRoomAvailableForMove,
   bookDayVisit,
   checkRoomAlreadyBooked,
   createFlatBooking,
@@ -1237,6 +1238,9 @@ export const updateRoomBooking = async (req, res) => {
 
   req.log.info('update_room_booking_start', { bookingid, roomno });
 
+  const t = await database.transaction();
+  req.transaction = t;
+
   const booking = await RoomBooking.findOne({
     include: [
       {
@@ -1244,7 +1248,8 @@ export const updateRoomBooking = async (req, res) => {
         attributes: ['issuedto', 'token', 'cardno', 'mobno', 'country']
       }
     ],
-    where: { bookingid }
+    where: { bookingid },
+    transaction: t
   });
 
   if (!booking) {
@@ -1252,8 +1257,7 @@ export const updateRoomBooking = async (req, res) => {
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
 
-  const t = await database.transaction();
-  req.transaction = t;
+  await assertRoomAvailableForMove(booking, roomno, t);
 
   await booking.update(
     {
