@@ -1,0 +1,65 @@
+{
+  "controllers/admin/adhyayanManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "controllers/admin/cardManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "controllers/admin/gateManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "controllers/admin/roomManagement.controller.js": {
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "controllers/admin/travelManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "controllers/admin/utsavManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 13
+    }
+  },
+  "controllers/admin/waManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "controllers/admin/wifiManagement.controller.js": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "controllers/helper.js": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "helpers/whatsapp.helper.js": {
+    "no-restricted-syntax": {
+      "count": 149
+    }
+  },
+  "models/utsav_feedback.model.js": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "models/utsav_feedback_answer.model.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  }
+}
