@@ -487,7 +487,9 @@ export const cancelFlatBooking = async (req, res) => {
           STATUS_CANCELLED
         ]
       }
-    }
+    },
+    transaction: t,
+    lock: t.LOCK.UPDATE
   });
 
   if (!booking) {
