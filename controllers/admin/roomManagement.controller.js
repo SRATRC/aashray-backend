@@ -504,8 +504,7 @@ export const cancelFlatBooking = async (req, res) => {
     { transaction: t }
   );
 
-  const transaction = await Transactions.findOne({
-    where: { bookingid: booking.bookingid, category: TYPE_FLAT },
+  const transaction = await getPrimaryCheckoutTransaction(booking.bookingid, true, {
     transaction: t
   });
   if (transaction) {
@@ -739,6 +738,10 @@ export const roomBooking = async (req, res) => {
     req.log.warn('room_booking_already_booked', { cardno: card.cardno, checkin_date, checkout_date });
     throw new ApiError(400, ERR_ROOM_ALREADY_BOOKED);
   }
+  if (await checkFlatAlreadyBooked(checkin_date, checkout_date, card.cardno)) {
+    req.log.warn('room_booking_flat_overlap', { cardno: card.cardno, checkin_date, checkout_date });
+    throw new ApiError(400, ERR_FLAT_ALREADY_BOOKED);
+  }
 
   const t = await database.transaction();
   req.transaction = t;
@@ -867,6 +870,16 @@ export const flatBooking = async (req, res) => {
   ) {
     req.log.warn('flat_booking_already_booked', { cardno: card.cardno, checkin_date: req.body.checkin_date, checkout_date: req.body.checkout_date });
     throw new ApiError(400, ERR_FLAT_ALREADY_BOOKED);
+  }
+  if (
+    await checkRoomAlreadyBooked(
+      req.body.checkin_date,
+      req.body.checkout_date,
+      card.cardno
+    )
+  ) {
+    req.log.warn('flat_booking_room_overlap', { cardno: card.cardno, checkin_date: req.body.checkin_date, checkout_date: req.body.checkout_date });
+    throw new ApiError(400, ERR_ROOM_ALREADY_BOOKED);
   }
 
   const nights = await calculateNights(
