@@ -13,12 +13,13 @@ import {
   TYPE_FOOD,
   TYPE_TRAVEL,
   TYPE_UTSAV,
+  TYPE_ADHYAYAN,
   STATUS_CANCELLED,
   STATUS_ADMIN_CANCELLED,
   STATUS_CASH_COMPLETED,
   ROOM_STATUS_CHECKEDIN
 } from '../../config/constants.js';
-import { Transactions, RazorpayWebhook } from '../../models/associations.js';
+import { Transactions, RazorpayWebhook, ShibirDb } from '../../models/associations.js';
 import { sendUnifiedEmail } from '../helper.js';
 import {
   PAYABLE_TRANSACTION_STATUSES,
@@ -32,7 +33,7 @@ import { validateCard } from '../../helpers/card.helper.js';
 import { attachUserContext } from '../../middleware/Logger.js';
 import database from '../../config/database.js';
 import ApiError from '../../utils/ApiError.js';
-import { sendRoomStatusChangeWhatsApp, sendTravelStatusChangeWhatsApp, sendUtsavStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp } from '../../helpers/whatsapp.helper.js';
+import { sendRoomStatusChangeWhatsApp, sendTravelStatusChangeWhatsApp, sendUtsavStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp, sendAdhyayanStatusChangeWhatsApp } from '../../helpers/whatsapp.helper.js';
 
 // Stands in for an audit column the delivery did not carry. The columns are
 // NOT NULL, and a row that says the field was missing beats no row at all.
@@ -257,6 +258,11 @@ export const verifyPayment = async (req, res) => {
                   userBookingIdMap.utsavBookingStatusChanges = [];
                 }
                 userBookingIdMap.utsavBookingStatusChanges.push({ booking, previousStatus, razorpay_payment_id });
+              } else if (bookingType === TYPE_ADHYAYAN) {
+                if (!userBookingIdMap.adhyayanBookingStatusChanges) {
+                  userBookingIdMap.adhyayanBookingStatusChanges = [];
+                }
+                userBookingIdMap.adhyayanBookingStatusChanges.push({ booking, previousStatus });
               }
 
               setBookingIdMap(
@@ -361,6 +367,21 @@ export const verifyPayment = async (req, res) => {
         }
       }
       delete userBookingIdMap.utsavBookingStatusChanges;
+    }
+
+    // Trigger Adhyayan status change WhatsApp messages
+    if (userBookingIdMap.adhyayanBookingStatusChanges) {
+      for (const { booking, previousStatus } of userBookingIdMap.adhyayanBookingStatusChanges) {
+        try {
+          const adhyayan = await ShibirDb.findByPk(booking.shibir_id);
+          if (adhyayan) {
+            await sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previousStatus);
+          }
+        } catch (waErr) {
+          req.log.error("Error sending adhyayan status change WhatsApp in verifyPayment:", waErr);
+        }
+      }
+      delete userBookingIdMap.adhyayanBookingStatusChanges;
     }
 
     for (const cardno in userBookingIdMap) {
