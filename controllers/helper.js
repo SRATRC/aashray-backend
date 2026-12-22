@@ -11,7 +11,6 @@ import {
   UtsavBooking,
   UtsavDb
 } from '../models/associations.js';
-import logger from '../config/logger.js';
 import {
   STATUS_CONFIRMED,
   TYPE_ROOM,
@@ -751,14 +750,14 @@ export async function sendUnifiedEmail(
 
 
 
-export async function createGuestsHelper(cardno, guests, t) {
+export async function createGuestsHelper(cardno, guests, t, log) {
   const registeredGuests = guests.filter((guest) => guest.cardno);
   const unregisteredGuests = guests.filter((guest) => !guest.cardno);
 
   // Generate all needed IDs in one call
   const newCardIds =
     unregisteredGuests.length > 0
-      ? await createCardIds(unregisteredGuests.length)
+      ? await createCardIds(unregisteredGuests.length, log)
       : [];
 
   const guestsToCreate = unregisteredGuests.map((guest, index) => ({
@@ -798,7 +797,7 @@ export async function createGuestsHelper(cardno, guests, t) {
   return allGuests;
 }
 
-export async function createCardIds(count) {
+export async function createCardIds(count, log) {
   // Convert array to Set for O(1) lookups if needed
   const existingIds = await CardDb.findAll({
     attributes: ['cardno'],
@@ -851,7 +850,7 @@ export async function createCardIds(count) {
 
       // If we're struggling to find unique random IDs, switch to sequential
       if (attempts >= MAX_ATTEMPTS && newIds.length < count) {
-        logger.warn('create_card_ids_switching_to_sequential', { remaining: count - newIds.length });
+        log?.warn('create_card_ids_switching_to_sequential', { remaining: count - newIds.length });
 
         // Find the next available ID
         let currentId = MIN_ID;

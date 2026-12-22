@@ -61,10 +61,10 @@ const unpagedData = (records, totalCount) => {
 // 'seva' (or 'seva_kutir'), 'all'. Anything else means no filter.
 const resolveResStatus = (value) => {
   const upper = String(value || '').toUpperCase();
-  if (upper === 'PR') return STATUS_RESIDENT;
-  if (upper === 'MUMUKSHU') return STATUS_MUMUKSHU;
-  if (upper === 'GUEST') return STATUS_GUEST;
-  if (upper === 'SEVA' || upper === 'SEVA_KUTIR' || upper === 'SEVA KUTIR')
+  if (upper === STATUS_RESIDENT) return STATUS_RESIDENT;
+  if (upper === STATUS_MUMUKSHU) return STATUS_MUMUKSHU;
+  if (upper === STATUS_GUEST) return STATUS_GUEST;
+  if (upper === 'SEVA' || upper === 'SEVA_KUTIR' || upper === STATUS_SEVA_KUTIR)
     return STATUS_SEVA_KUTIR;
   return 'all';
 };
@@ -108,9 +108,9 @@ const fetchResidentsByStatus = async (
   }
 
   const statusFilter = req.query.status;
-  if (statusFilter === 'onprem') {
+  if (statusFilter === STATUS_ONPREM) {
     whereClause.status = STATUS_ONPREM;
-  } else if (statusFilter === 'offprem') {
+  } else if (statusFilter === STATUS_OFFPREM) {
     whereClause.status = STATUS_OFFPREM;
   } else if (statusFilter === undefined && onPremiseDefault) {
     whereClause.status = STATUS_ONPREM;

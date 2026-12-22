@@ -78,7 +78,6 @@ import { sendRoomStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp, sendUnified
 import { validateCard } from '../../helpers/card.helper.js';
 import { v4 as uuidv4 } from 'uuid';
 import Sequelize, { Op } from 'sequelize';
-import logger from '../../config/logger.js';
 import { sendWhatsAppMessage } from '../../utils/sendWhatsAppMessage.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import moment from 'moment-timezone';
@@ -350,7 +349,7 @@ export const manualCheckin = async (req, res) => {
   try {
     await sendRoomStatusChangeWhatsApp(booking, previousStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error("Error sending checkin WhatsApp:", waErr);
+    req.log.error("Error sending checkin WhatsApp:", waErr);
   }
 
   return res
@@ -458,7 +457,7 @@ export const manualCheckout = async (req, res) => {
       await sendRoomStatusChangeWhatsApp(booking, previousStatus, checkoutOptions);
     }
   } catch (waErr) {
-    logger.error("Error sending checkout WhatsApp:", waErr);
+    req.log.error("Error sending checkout WhatsApp:", waErr);
   }
 
   return res.status(200).send({ message: 'Successfully checked out' });
@@ -521,7 +520,7 @@ export const cancelFlatBooking = async (req, res) => {
   try {
     await sendFlatStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error('Error sending flat booking cancellation WhatsApp:', waErr);
+    req.log.error('Error sending flat booking cancellation WhatsApp:', waErr);
   }
 
   sendDualUserNotifications({
@@ -600,7 +599,7 @@ export const flatCheckin = async (req, res) => {
   try {
     await sendFlatStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error('Error sending flat checkin WhatsApp:', waErr);
+    req.log.error('Error sending flat checkin WhatsApp:', waErr);
   }
 
   return res
@@ -711,7 +710,7 @@ export const flatCheckout = async (req, res) => {
   try {
     await sendFlatStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error('Error sending flat checkout WhatsApp:', waErr);
+    req.log.error('Error sending flat checkout WhatsApp:', waErr);
   }
 
   return res.status(200).send({ message: 'Successfully checked out' });
@@ -810,7 +809,7 @@ export const roomBooking = async (req, res) => {
           );
         }
       } catch (waErr) {
-        logger.error('Error sending room booking WhatsApp notification:', waErr);
+        req.log.error('Error sending room booking WhatsApp notification:', waErr);
       }
     })();
   }
@@ -957,7 +956,7 @@ export const flatBooking = async (req, res) => {
           }
         }
       } catch (waErr) {
-        logger.error('Error sending flat booking WhatsApp notification:', waErr);
+        req.log.error('Error sending flat booking WhatsApp notification:', waErr);
       }
     })();
   }
@@ -1377,7 +1376,7 @@ export const updateFlatBooking = async (req, res) => {
     try {
       await sendFlatStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
     } catch (waErr) {
-      logger.error('Error sending flat booking update status WhatsApp:', waErr);
+      req.log.error('Error sending flat booking update status WhatsApp:', waErr);
     }
   }
 
@@ -2006,7 +2005,7 @@ export const updateBookingStatus = async (req, res) => {
         t
       });
 
-      const rate = booking.roomtype?.toLowerCase() === 'ac' ? 1100 : 700;
+      const rate = booking.roomtype?.toLowerCase() === 'ac' ? AC_ROOM_PRICE : NAC_ROOM_PRICE;
       const baseAmount = rate * booking.nights;
 
       let discount = 0;
@@ -2219,7 +2218,7 @@ export const updateBookingStatus = async (req, res) => {
   try {
     await sendRoomStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error("Error sending room status update WhatsApp:", waErr);
+    req.log.error("Error sending room status update WhatsApp:", waErr);
   }
 
   return res.status(200).send(
@@ -2372,7 +2371,7 @@ export const updateFlatBookingStatus = async (req, res) => {
         t
       });
 
-      const rate = 700; // flat rate per night
+      const rate = NAC_ROOM_PRICE; // a flat night costs the Non-AC room rate
       const baseAmount = rate * booking.nights;
 
       let discount = 0;
@@ -2584,7 +2583,7 @@ export const updateFlatBookingStatus = async (req, res) => {
   try {
     await sendFlatStatusChangeWhatsApp(booking, originalStatus, { updatedBy: req.user.username });
   } catch (waErr) {
-    logger.error('Error sending flat booking update status WhatsApp:', waErr);
+    req.log.error('Error sending flat booking update status WhatsApp:', waErr);
   }
 
   return res.status(200).send(
@@ -2850,7 +2849,7 @@ export const revokeLateCheckoutFee = async (req, res) => {
       });
     }
 
-    if (status === 'admin cancelled') {
+    if (status === STATUS_ADMIN_CANCELLED) {
       try {
         const txn = await Transactions.findByPk(transactionId);
         if (txn) {

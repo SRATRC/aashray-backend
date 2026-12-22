@@ -7,9 +7,7 @@
 import globals from 'globals';
 import * as constants from './config/constants.js';
 
-// Code rules that used to be prose in AGENTS.md. Violations that already
-// existed are listed in eslint-suppressions.json, so only new ones fail.
-// After fixing old ones, run `npx eslint . --prune-suppressions` to shrink the list.
+// Code rules that used to be prose in AGENTS.md.
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const statusValues = [
   ...new Set(
