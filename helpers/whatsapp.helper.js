@@ -556,11 +556,11 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
       const bookingStatus = rawStatus.trim().toLowerCase();
 
       // Normalize status to waiting, pending, or confirmed
-      let statusNormalized = "confirmed";
+      let statusNormalized = STATUS_CONFIRMED;
       if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
-        statusNormalized = "waiting";
+        statusNormalized = STATUS_WAITING;
       } else if ((bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) && !bookingStatus.includes("checkin")) {
-        statusNormalized = "pending";
+        statusNormalized = STATUS_PENDING;
       }
 
       const isGuestBy = bookedForUser && bookedForUser.cardno !== user.cardno;
