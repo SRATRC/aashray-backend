@@ -6,6 +6,7 @@ import request from 'supertest';
 import moment from 'moment';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
+import { Op } from 'sequelize';
 import { app, sequelize } from '../../app.js';
 import {
   AdminRoles,
@@ -184,7 +185,20 @@ describe('staff panel cancel', () => {
 
 afterAll(async () => {
   await FoodDb.destroy({ where: { cardno: MEMBER } });
-  await UtsavBooking.destroy({ where: { bookingid: created.bookings } });
+  // Other suites empty the Utsav tables with FK checks off, so old bookings can
+  // point at the ids our new Utsav and package reused. Clear those too.
+  const packageIds = (
+    await UtsavPackagesDb.findAll({ where: { utsavid: created.utsavs }, attributes: ['id'] })
+  ).map((p) => p.id);
+  await UtsavBooking.destroy({
+    where: {
+      [Op.or]: [
+        { bookingid: created.bookings },
+        { utsavid: created.utsavs },
+        { packageid: packageIds }
+      ]
+    }
+  });
   await UtsavPackagesDb.destroy({ where: { utsavid: created.utsavs } });
   await UtsavDb.destroy({ where: { id: created.utsavs } });
   await AdminRoles.destroy({ where: { user_id: adminId } });
