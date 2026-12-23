@@ -1,7 +1,7 @@
 import request from 'supertest';
 import moment from 'moment';
 import { app, sequelize } from '../../../app.js';
-import { RoomBooking, RoomDb } from '../../../models/associations.js';
+import { FlatBooking, RoomBooking, RoomDb } from '../../../models/associations.js';
 import { STATUS_WAITING } from '../../../config/constants.js';
 import { MUMUKSHU_1 } from '../../testConstants.js';
 import RoomFactory from '../../factories/roomFactory.js';
@@ -49,6 +49,8 @@ describe('Room rolling-window cap (client)', () => {
 
   beforeEach(async () => {
     await RoomBooking.truncate();
+    // A flat on the same nights blocks a room booking, so clear other suites' flats.
+    await FlatBooking.destroy({ where: {} });
   });
 
   it('forces the whole stay to waiting when the request alone exceeds 9 nights', async () => {
