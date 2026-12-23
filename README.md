@@ -9,7 +9,7 @@ The API behind the Aashray member app and staff panel. Node.js 23 (ES modules), 
 | How does the product work? | [aashray-docs](https://github.com/SRATRC/aashray-docs/tree/main/docs/business-logic) (team access only) |
 | Why is this rule so odd? | [docs/decisions.md](docs/decisions.md) |
 | What are the rules for a change? | [AGENTS.md](AGENTS.md) |
-| Which endpoints exist? | `routes/client/`, `routes/admin/`, and the mounts in `app.js` |
+| Which endpoints exist? | `routes/client/`, `routes/admin/`, `routes/wifi/`, and the mounts in `app.js` |
 | What is in the database? | `models/`, with links in `models/associations.js` |
 | How do I read production safely? | [mcp-server/README.md](mcp-server/README.md) |
 
@@ -21,7 +21,7 @@ The API behind the Aashray member app and staff panel. Node.js 23 (ES modules), 
 4. Run `npm run dev`. The first start creates the tables.
 5. Check it: `curl http://localhost:3000/api/health`.
 
-The app reads `.env.<NODE_ENV>`, and `NODE_ENV` defaults to `dev`. The scheduled jobs run separately with `npm run start:cron`.
+The app reads `.env.<NODE_ENV>`, and `NODE_ENV` defaults to `dev`. The scheduled jobs run separately with `npm run start:cron`, and the WhatsApp service with `npm run start:whatsapp`.
 
 ## Tests
 
