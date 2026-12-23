@@ -146,6 +146,7 @@ export const fetchGroupReconciliationInternal = async (groupJid, type, event_id)
     await new Promise(resolve => setTimeout(resolve, 500));
     completedJob = await WaGroupJob.findByPk(job.id);
     if (completedJob.status === 'success') break;
+    // eslint-disable-next-line no-restricted-syntax -- WhatsApp job status, not a booking status
     if (completedJob.status === 'failed') break;
     attempts++;
   }
@@ -478,6 +479,7 @@ export const updateGroupSettings = async (req, res) => {
       if (completedJob.status === 'success') {
         break;
       }
+      // eslint-disable-next-line no-restricted-syntax -- WhatsApp job status, not a booking status
       if (completedJob.status === 'failed') {
         return res.status(500).send({
           message: `Failed to update group settings: ${completedJob.error || 'Unknown WhatsApp API error'}`

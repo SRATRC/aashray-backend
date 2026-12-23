@@ -715,7 +715,7 @@ export const createGuests = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
 
-  const allGuests = await createGuestsHelper(cardno, guests, t);
+  const allGuests = await createGuestsHelper(cardno, guests, t, req.log);
 
   await t.commit();
   req.log.info('create_guests_success', { cardno, createdCount: allGuests?.length });

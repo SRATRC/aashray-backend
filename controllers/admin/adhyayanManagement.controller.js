@@ -24,7 +24,8 @@ import {
   ERR_ADHYAYAN_NO_SEATS_AVAILABLE,
   MSG_FETCH_SUCCESSFUL,
   RESEARCH_CENTRE,
-  STATUS_RESIDENT
+  STATUS_RESIDENT,
+  STATUS_PENDING
 } from '../../config/constants.js';
 import {
   adminCancelTransaction,
@@ -375,13 +376,13 @@ export const fetchAdhyayanBookings = async (req, res) => {
   }
   let statusToBeIncluded = [STATUS_CONFIRMED, STATUS_CASH_COMPLETED];
 
-  if (status === 'waiting') {
+  if (status === STATUS_WAITING) {
     statusToBeIncluded = [STATUS_WAITING];
-  } else if (status === 'pending') {
+  } else if (status === STATUS_PENDING) {
     statusToBeIncluded = [STATUS_PAYMENT_PENDING, STATUS_CASH_PENDING];
-  } else if (status === 'cancelled') {
+  } else if (status === STATUS_CANCELLED) {
     statusToBeIncluded = [STATUS_CANCELLED];
-  } else if (status === 'admin cancelled' || status === 'admin_cancelled') {
+  } else if (status === STATUS_ADMIN_CANCELLED || status === 'admin_cancelled') {
     statusToBeIncluded = [STATUS_ADMIN_CANCELLED];
   }
 
