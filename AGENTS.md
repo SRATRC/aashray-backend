@@ -7,7 +7,7 @@ Most code rules are checked by `npm run lint:undef`. This file holds only what n
 - Branch from `dev` and target `dev`. `main` is production; it changes only by merging `dev`.
 - Do not commit or push unless the user explicitly asks.
 - Run a migration rollback or `npm run logs:clean` only when the user asks.
-- After a change, run `npm run lint:undef` and the tests that cover it. CI runs neither.
+- After a change, run `npm run lint:undef` and the tests that cover it. CI runs lint and every test on each pull request into `dev` or `main`.
 
 ## Code rules no check covers
 
