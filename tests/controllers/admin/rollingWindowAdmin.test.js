@@ -3,6 +3,7 @@ import moment from 'moment';
 import jwt from 'jsonwebtoken';
 import { app, sequelize } from '../../../app.js';
 import {
+  FlatBooking,
   RoomBooking,
   RoomDb,
   AdminUsers,
@@ -11,6 +12,7 @@ import {
 } from '../../../models/associations.js';
 import { STATUS_ACTIVE, ROLE_ROOM_ADMIN } from '../../../config/constants.js';
 import { MUMUKSHU_1 } from '../../testConstants.js';
+import RoomFactory from '../../factories/roomFactory.js';
 
 jest.mock('../../../utils/sendMail.js');
 
@@ -38,6 +40,9 @@ describe('Admin rolling-window warning (non-blocking: create + warn)', () => {
       });
     }
 
+    // Put back the placeholder room other suites need for waitlisted stays.
+    await RoomFactory.createRoomFor1DayVisit();
+
     // Admin auth fixture: a room-admin user with a valid signed JWT.
     const role = await Roles.create({
       name: ROLE_ROOM_ADMIN,
@@ -64,6 +69,8 @@ describe('Admin rolling-window warning (non-blocking: create + warn)', () => {
 
   beforeEach(async () => {
     await RoomBooking.truncate();
+    // A flat on the same nights blocks a room booking, so clear other suites' flats.
+    await FlatBooking.destroy({ where: {} });
   });
 
   it('over cap: still creates the booking AND returns a warning', async () => {

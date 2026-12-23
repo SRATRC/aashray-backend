@@ -1,7 +1,7 @@
 import request from 'supertest';
 import moment from 'moment';
 import { app, sequelize } from '../../../app.js';
-import { FlatBooking, FlatDb } from '../../../models/associations.js';
+import { FlatBooking, FlatDb, RoomBooking } from '../../../models/associations.js';
 import { STATUS_WAITING } from '../../../config/constants.js';
 import { MUMUKSHU_1 } from '../../testConstants.js';
 import FlatFactory from '../../factories/flatFactory.js';
@@ -30,6 +30,8 @@ describe('Flat rolling-window cap (client, non-resident)', () => {
 
   beforeEach(async () => {
     await FlatBooking.truncate();
+    // A room on the same nights blocks a flat booking, so clear other suites' rooms.
+    await RoomBooking.destroy({ where: {} });
   });
 
   it('forces a non-resident flat stay over 9 nights to waiting with no charge', async () => {
