@@ -60,7 +60,9 @@ import {
   STATUS_PAYMENT_FAILED,
   STATUS_PAYMENT_AUTHORIZED,
   ERR_BOOKING_ALREADY_CANCELLED,
-  MAX_APP_PAYMENT_DURATION_MINUTES
+  MAX_APP_PAYMENT_DURATION_MINUTES,
+  STATUS_PENDING,
+  STATUS_RESIDENT
 } from '../../config/constants.js';
 import { validateCard } from '../../helpers/card.helper.js';
 import Transactions from '../../models/transactions.model.js';
@@ -689,25 +691,25 @@ export const fetchUtsavBookings = async (req, res) => {
   }
 
   let statusToBeIncluded = [STATUS_CONFIRMED];
-  if (status === 'waiting') {
+  if (status === STATUS_WAITING) {
     statusToBeIncluded = [STATUS_WAITING];
-  } else if (status === 'confirmed') {
+  } else if (status === STATUS_CONFIRMED) {
     statusToBeIncluded = [
       STATUS_CONFIRMED,
       STATUS_CASH_COMPLETED,
       ROOM_STATUS_CHECKEDIN
     ];
-  } else if (status === 'checkedin') {
+  } else if (status === ROOM_STATUS_CHECKEDIN) {
     statusToBeIncluded = [
       ROOM_STATUS_CHECKEDIN,
       STATUS_CONFIRMED,
       STATUS_CASH_COMPLETED
     ];
-  } else if (status === 'pending') {
+  } else if (status === STATUS_PENDING) {
     statusToBeIncluded = [STATUS_PAYMENT_PENDING, STATUS_CASH_PENDING];
-  } else if (status === 'cancelled') {
+  } else if (status === STATUS_CANCELLED) {
     statusToBeIncluded = [STATUS_CANCELLED];
-  } else if (status === 'admin cancelled') {
+  } else if (status === STATUS_ADMIN_CANCELLED) {
     statusToBeIncluded = [STATUS_ADMIN_CANCELLED];
   }
 
@@ -1860,9 +1862,9 @@ export const utsavCheckinReport = async (req, res) => {
 
   let statusToBeIncluded = [];
 
-  if (status === 'confirmed') {
+  if (status === STATUS_CONFIRMED) {
     statusToBeIncluded = [STATUS_CONFIRMED, STATUS_CASH_COMPLETED];
-  } else if (status === 'checkedin') {
+  } else if (status === ROOM_STATUS_CHECKEDIN) {
     statusToBeIncluded = [
       ROOM_STATUS_CHECKEDIN,
       STATUS_CASH_COMPLETED,
@@ -3329,7 +3331,7 @@ export const getUncheckedInBedsReport = async (req, res) => {
     const pkgName = packageMap.get(b.packageid) || 'Regular';
     const age = card.dob ? Math.floor((new Date() - new Date(card.dob)) / (365.25 * 24 * 3600 * 1000)) : null;
     const hasBed = Boolean(b.roomno && String(b.roomno).trim() !== '' && String(b.roomno).trim() !== 'null');
-    const isUncheckedIn = b.status !== 'checkedin';
+    const isUncheckedIn = b.status !== ROOM_STATUS_CHECKEDIN;
     const tapp = tappMap.get(b.cardno) || {};
 
     if (hasBed && isUncheckedIn) {
@@ -3612,7 +3614,7 @@ export const getAllottedBedsReport = async (req, res) => {
       floor,
       package_name: pkgName,
       status: b.status,
-      is_checkedin: b.status === 'checkedin',
+      is_checkedin: b.status === ROOM_STATUS_CHECKEDIN,
       booked_at: b.createdAt
     });
   }
@@ -4339,15 +4341,15 @@ export const utsavParticipantHistoryReport = async (req, res) => {
     if (devotee_type) {
       const dType = devotee_type.trim().toLowerCase();
       if (dType === 'exclude_pr') {
-        reportData = reportData.filter((item) => item.res_status !== 'PR');
+        reportData = reportData.filter((item) => item.res_status !== STATUS_RESIDENT);
       } else if (dType === 'exclude_flat_owner') {
         reportData = reportData.filter((item) => !item.is_flat_owner);
       } else if (dType === 'exclude_nri') {
         reportData = reportData.filter((item) => !item.is_nri);
       } else if (dType === 'exclude_both') {
-        reportData = reportData.filter((item) => item.res_status !== 'PR' && !item.is_flat_owner);
+        reportData = reportData.filter((item) => item.res_status !== STATUS_RESIDENT && !item.is_flat_owner);
       } else if (dType === 'exclude_all') {
-        reportData = reportData.filter((item) => item.res_status !== 'PR' && !item.is_flat_owner && !item.is_nri);
+        reportData = reportData.filter((item) => item.res_status !== STATUS_RESIDENT && !item.is_flat_owner && !item.is_nri);
       }
     }
 
