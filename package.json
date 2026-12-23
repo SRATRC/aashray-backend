@@ -13,7 +13,7 @@
     "logs:clean": "rm -rf logs/*",
     "lint:undef": "eslint . && node scripts/check-dynamic-imports.mjs",
     "pretest": "npm run lint:undef",
-    "test": "npx jest"
+    "test": "jest --runInBand --forceExit --coverage=false"
   },
   "keywords": [],
   "author": "",
