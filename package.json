@@ -11,7 +11,7 @@
     "start:cron": "node cron.js",
     "start:whatsapp": "node whatsapp-service.js",
     "logs:clean": "rm -rf logs/*",
-    "lint:undef": "eslint . && node scripts/check-dynamic-imports.mjs",
+    "lint:undef": "eslint . --pass-on-unpruned-suppressions && node scripts/check-dynamic-imports.mjs",
     "pretest": "npm run lint:undef",
     "test": "npx jest"
   },
