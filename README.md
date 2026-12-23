@@ -1,110 +1,44 @@
 # Aashray Backend
 
-REST API backend for managing Research Centre operations, serving both mobile app and admin website.
+The API behind the Aashray member app and staff panel. Node.js 23 (ES modules), Express, Sequelize and MySQL 8.
 
-## Tech Stack
+## Where to look
 
-| Layer              | Technology                                        |
-| ------------------ | ------------------------------------------------- |
-| Runtime            | Node.js 23.x (ES modules)                         |
-| Framework          | Express 4.x                                       |
-| Database           | MySQL via Sequelize 6.x ORM (Hosted - AWS Aurora) |
-| Auth               | JWT (admin), card-based password auth (client)    |
-| Payments           | Razorpay                                          |
-| Email              | AWS SES via Nodemailer + Handlebars templates     |
-| Push Notifications | Expo Server SDK                                   |
-| File Storage       | AWS S3                                            |
-| Process Manager    | PM2 (API server + cron worker)                    |
-| CI/CD              | GitHub Actions on self-hosted runner              |
-| Logging            | Winston with structured JSON, correlation IDs, daily file rotation |
+| Question | Answer |
+| --- | --- |
+| How does the product work? | [aashray-docs](https://github.com/SRATRC/aashray-docs/tree/main/docs/business-logic) (team access only) |
+| Why is this rule so odd? | [docs/decisions.md](docs/decisions.md) |
+| What are the rules for a change? | [AGENTS.md](AGENTS.md) |
+| Which endpoints exist? | `routes/client/`, `routes/admin/`, and the mounts in `app.js` |
+| What is in the database? | `models/`, with links in `models/associations.js` |
+| How do I read production safely? | [mcp-server/README.md](mcp-server/README.md) |
 
-## Documentation Index
+## Run it locally
 
-### Getting Started
+1. Install Node.js 23 (the app crashes at startup on Node.js 26) and MySQL 8, then run `npm ci`.
+2. Create an empty database.
+3. Copy `.env.example` to `.env.dev` and fill it in. Use Razorpay test keys. Set `LOG_DIR=./logs`.
+4. Run `npm run dev`. The first start creates the tables.
+5. Check it: `curl http://localhost:3000/api/health`.
 
-- [Setup](docs/getting-started/setup.md) -- Prerequisites, local install, environment variables, running the server
-- [Project Structure](docs/getting-started/project-structure.md) -- Folder layout, request lifecycle, code organization
-- [Conventions](docs/getting-started/conventions.md) -- Naming, formatting, logging, git workflow, code patterns
+The app reads `.env.<NODE_ENV>`, and `NODE_ENV` defaults to `dev`. The scheduled jobs run separately with `npm run start:cron`.
 
-### Architecture
+## Tests
 
-- [Overview](docs/architecture/overview.md) -- System architecture, external integrations, logging, high-level design
-- [Database Schema](docs/architecture/database-schema.md) -- All models, fields, types, relationships, indexes
-- [Auth Flow](docs/architecture/auth-flow.md) -- Client and admin authentication, JWT, role-based authorization
-- [Error Handling](docs/architecture/error-handling.md) -- Error classes, response format, middleware chain, correlation
-- [Booking Lifecycle](docs/architecture/booking-lifecycle.md) -- Status flows, payment states, credits, cancellation rules, waitlist promotion, cron automation
+`npm test` runs lint, then every test. It needs a `.env.test` that points to its own database, because each run **empties the tables it uses**. Never point it at a database you care about.
 
-### API Reference
+## Migrations
 
-- [API Overview](docs/api/overview.md) -- Base URL, headers, response envelope, pagination
-- **Endpoints:**
-  - [Auth](docs/api/endpoints/auth.md) -- Client login/logout/password + admin login/create/reset
-  - [Rooms](docs/api/endpoints/rooms.md) -- Client room/flat booking + admin room/flat management and reports
-  - [Food](docs/api/endpoints/food.md) -- Client meal booking + admin plate issuance, menus, reports
-  - [Travel](docs/api/endpoints/travel.md) -- Client travel booking + admin management and driver manifest
-  - [Adhyayan](docs/api/endpoints/adhyayan.md) -- Client registration/feedback + admin CRUD, attendance, reports
-  - [Utsav](docs/api/endpoints/utsav.md) -- Client event booking + admin packages, check-in, reports
-  - [Bookings](docs/api/endpoints/bookings.md) -- Unified guest/mumukshu booking + admin cancellation
-  - [Payment](docs/api/endpoints/payment.md) -- Razorpay order creation and webhook
-  - [Profile](docs/api/endpoints/profile.md) -- User profile, transactions, notifications
-  - [Gate](docs/api/endpoints/gate.md) -- Admin gate entry/exit tracking and history
-  - [Cards](docs/api/endpoints/cards.md) -- Admin user card CRUD
-  - [Accounts](docs/api/endpoints/accounts.md) -- Admin financial management and settlement reconciliation
-  - [WiFi](docs/api/endpoints/wifi.md) -- Client/admin WiFi code management
-  - [Admin Controls](docs/api/endpoints/admin-controls.md) -- Super admin role and user management
-  - [Maintenance](docs/api/endpoints/maintenance.md) -- Client/admin maintenance requests
-  - [Support](docs/api/endpoints/support.md) -- Support ticket creation
-  - [Location](docs/api/endpoints/location.md) -- Countries, states, cities, centres
-  - [Updates](docs/api/endpoints/updates.md) -- App version checking
+- Create one with `npx sequelize migration:generate --name <what-changes>`. Write it with `module.exports`.
+- Run them with `NODE_ENV=dev npx sequelize db:migrate`. The migration tool reads `config/config.js`, not `config/database.js`.
+- A new model gets its table at startup. A change to an existing table needs a migration.
+- The older migrations fail on a brand-new database, because its tables already match the models. Test yours on a copy of an existing database.
+- The production deployment runs every pending migration on the live database.
 
-### Guides
+## Deployment
 
-- [Adding a New Endpoint](docs/guides/adding-a-new-endpoint.md) -- Step-by-step walkthrough
-- [Database Migrations](docs/guides/database-migrations.md) -- Creating, running, and rolling back migrations
-- [Testing](docs/guides/testing.md) -- Current state of test infrastructure
-- [Deployment](docs/guides/deployment.md) -- CI/CD pipeline, PM2, production setup, logging
-- [Environment Config](docs/guides/environment-config.md) -- All configuration values and per-environment differences
+A push to `main` deploys to production through `.github/workflows/node.js.yml`: it installs, writes `.env.prod` from the `PROD_ENV_FILE` GitHub secret, migrates, then reloads four PM2 processes (`BackendAPI`, `CronJob`, `WhatsAppService`, `MCPServer`).
 
-### Architecture Decision Records
-
-- [ADR-001: India-Only Payment Cancellation](docs/adr/001-india-only-payment-cancellation.md) -- Why cron only auto-cancels unpaid bookings for India-based users
-- [ADR-002: Credit System Design](docs/adr/002-credit-system-design.md) -- JSON-based credit storage, type segregation, flat/room interchangeability, no-refund rules for travel/utsav
-- [ADR-003: Room Allocation and Gender Encoding](docs/adr/003-room-allocation-and-gender-encoding.md) -- Floor+gender concatenation (SCM/SCF), WL rooms, day visits, utsav boundary waiting
-- [ADR-004: Samvatsari Package Exclusivity](docs/adr/004-samvatsari-package-exclusivity.md) -- Hardcoded mutual exclusivity between package IDs 21, 18, and 20
-- [ADR-005: Gate Entry Async Side Effects](docs/adr/005-gate-entry-async-side-effects.md) -- Booking status updates run after HTTP response via res.on('finish')
-- [ADR-006: Food Booking Requires Accommodation](docs/adr/006-food-booking-requires-accommodation.md) -- Meal booking tied to room/flat/adhyayan enrollment, utsav date exclusion
-- [ADR-007: Late Checkout Fee as Orphan Transaction](docs/adr/007-late-checkout-fee-as-orphan-transaction.md) -- Standalone transactions with no booking row, fee schedule, disabled overstay handling
-- [ADR-008: DataChef Migration Compatibility](docs/adr/008-datachef-migration-compatibility.md) -- Runtime detection of legacy records via booking ID length heuristic
-- [ADR-009: Adhyayan Attendance and Feedback Windows](docs/adr/009-adhyayan-attendance-and-feedback-windows.md) -- Pre-created attendance (default attended), Research Centre only, feedback from start_date not end_date
-- [ADR-010: Travel Directional Conflict and Waitlist](docs/adr/010-travel-directional-conflict-and-waitlist.md) -- Same-direction duplicate prevention, FIFO waitlist promotion to awaiting confirmation, utsav waitlist not auto-promoted
-- [ADR-011: WiFi Username Generation](docs/adr/011-wifi-username-generation.md) -- Name prefix stripping, card+device suffix, collision counter, dry-run pattern
-- [ADR-012: UtsavBooking hasOne Relationship](docs/adr/012-utsav-booking-has-one-relationship.md) -- Likely bug: should be hasMany, silently returns only one booking via eager loading
-
-## System Context
-
-This backend is one part of a three-component system:
-
-```
-+-------------------+     +-------------------+     +-------------------+
-|  React Native     |     |  Admin Website    |     |  Cron Worker      |
-|  Mobile App       |     |  (Vanilla JS)     |     |  (node cron.js)   |
-|                   |     |                   |     |                   |
-|  Client routes    |     |  Admin routes     |     |  Scheduled jobs   |
-|  /api/v1/client/* |     |  /api/v1/admin/*  |     |  Every 30 min     |
-+--------+----------+     +--------+----------+     +--------+----------+
-         |                         |                         |
-         +-------------------------+-------------------------+
-                                   |
-                          +--------v----------+
-                          |  Aashray Backend  |
-                          |  (this repo)      |
-                          +--------+----------+
-                                   |
-              +--------------------+--------------------+
-              |                    |                    |
-     +--------v-------+  +--------v-------+  +--------v-------+
-     |  MySQL DB      |  |  AWS (S3/SES)  |  |  Razorpay      |
-     +----------------+  +----------------+  +----------------+
-```
-
-The mobile app uses client routes with card-based authentication. The admin website uses admin routes with JWT-based authentication. Both hit the same Express server. The cron worker runs as a separate PM2 process handling automated booking cancellations and waitlist promotions.
+- **New setting:** add it to `.env.example` and your local files, and add it to `PROD_ENV_FILE` before you merge to `main`.
+- **Logs:** JSON files in `/home/ubuntu/logs`, kept for 90 days. Search by `correlationId` to follow one request.
+- **By hand, if GitHub Actions is down:** run the same steps as that workflow file, in order.
