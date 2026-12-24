@@ -64,7 +64,9 @@ import {
   createRoomBooking,
   roomCharge,
   getOverlappingRoomBookings,
+  baseGender,
   getPriorityOrderForMonth,
+  isGroundFloorRoom,
   isSeniorCitizen,
   resolveSearchGenders
 } from '../../helpers/roomBooking.helper.js';
@@ -1296,6 +1298,7 @@ export const updateRoomBooking = async (req, res) => {
   await booking.update(
     {
       roomno,
+      ...(roomno !== 'NA' && !isGroundFloorRoom(roomno) && { gender: baseGender(booking.gender) }),
       updatedBy: req.user.username
     },
     { transaction: t }
@@ -2965,6 +2968,9 @@ export const bulkRoomBooking = async (req, res) => {
 
     if (overlapByCard[String(card.cardno)]?.length > 0) {
       throw new ApiError(400, `Guest ${card.issuedto} (${card.cardno}) already has an active booking for these dates.`);
+    }
+    if (await checkFlatAlreadyBooked(checkin_date, checkout_date, card.cardno)) {
+      throw new ApiError(400, `Guest ${card.issuedto} (${card.cardno}) already has a flat booked for these dates.`);
     }
 
     let bookingResult;

@@ -65,6 +65,7 @@ import {
   STATUS_RESIDENT
 } from '../../config/constants.js';
 import { validateCard } from '../../helpers/card.helper.js';
+import { baseGender } from '../../helpers/roomBooking.helper.js';
 import Transactions from '../../models/transactions.model.js';
 import database from '../../config/database.js';
 import moment from 'moment';
@@ -2609,7 +2610,7 @@ export const initRoomInventory = async (req, res) => {
           if (b.roomno && b.gender) {
             const num = parseInt(b.roomno, 10);
             if (num >= 1 && num <= 60) {
-              preOccupancyGenderMap.set(String(num), b.gender);
+              preOccupancyGenderMap.set(String(num), baseGender(b.gender));
             }
           }
         });
