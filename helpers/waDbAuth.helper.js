@@ -30,6 +30,20 @@ function reviveBuffers(obj) {
   return obj;
 }
 
+/**
+ * Runs a write of WhatsApp keys. A database error carries the full statement and its
+ * values, and whoever prints that error prints the private keys, so throw a new error
+ * with only the code. The message is dropped too, because MySQL can quote values in it.
+ */
+async function writeKeys(write) {
+  try {
+    return await write();
+  } catch (err) {
+    const code = err?.original?.code || err?.name || 'unknown error';
+    throw new Error(`Saving the WhatsApp session failed: ${code}`);
+  }
+}
+
 function serialize(value) {
   return JSON.parse(JSON.stringify(value, BufferJSON.replacer));
 }
@@ -61,7 +75,7 @@ async function loadKeys(sessionId, session) {
 
     // A live session holds thousands of keys, so insert in chunks.
     const CHUNK_SIZE = 500;
-    await sequelize.transaction(async (transaction) => {
+    await writeKeys(() => sequelize.transaction(async (transaction) => {
       for (let i = 0; i < legacyRows.length; i += CHUNK_SIZE) {
         await WaSessionKey.bulkCreate(legacyRows.slice(i, i + CHUNK_SIZE), {
           updateOnDuplicate: ['value', 'updatedAt'],
@@ -72,7 +86,7 @@ async function loadKeys(sessionId, session) {
         { keys: null },
         { where: { id: sessionId }, transaction }
       );
-    });
+    }));
 
     const keys = {};
     for (const [keyName, value] of Object.entries(legacyKeys)) {
@@ -100,11 +114,11 @@ async function loadKeys(sessionId, session) {
 export async function useDatabaseAuthState(sessionId) {
   let session = await WaSession.findByPk(sessionId);
   if (!session) {
-    session = await WaSession.create({
+    session = await writeKeys(() => WaSession.create({
       id: sessionId,
       creds: initAuthCreds(),
       keys: null
-    });
+    }));
   }
 
   // Revive all buffer instances inside credentials loaded from MySQL
@@ -113,10 +127,10 @@ export async function useDatabaseAuthState(sessionId) {
 
   const saveCreds = async () => {
     // Stringify and parse via BufferJSON.replacer to properly serialize Buffer objects before updating.
-    await WaSession.update(
+    await writeKeys(() => WaSession.update(
       { creds: serialize(creds) },
       { where: { id: sessionId } }
-    );
+    ));
   };
 
   const state = {
@@ -162,9 +176,9 @@ export async function useDatabaseAuthState(sessionId) {
 
         // Write only the keys that changed, never the whole store.
         if (upserts.length > 0) {
-          await WaSessionKey.bulkCreate(upserts, {
+          await writeKeys(() => WaSessionKey.bulkCreate(upserts, {
             updateOnDuplicate: ['value', 'updatedAt']
-          });
+          }));
         }
 
         if (removedKeyNames.length > 0) {
