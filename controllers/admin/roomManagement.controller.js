@@ -2998,8 +2998,6 @@ export const bulkRoomBooking = async (req, res) => {
   const excludeRooms = [];
   const results = [];
 
-  const priorityList = await getPriorityOrderForMonth(checkin_date, t);
-
   const cardsByNo = new Map();
   for (const cardno of [...submittedCardnos].sort()) {
     const card = await CardDb.findOne({
@@ -3012,6 +3010,8 @@ export const bulkRoomBooking = async (req, res) => {
     }
     cardsByNo.set(cardno, card);
   }
+
+  const priorityList = await getPriorityOrderForMonth(checkin_date, t);
 
   const capByCard = await checkRollingWindowLimitForCards(
     [...cardsByNo.values()],
@@ -3390,6 +3390,12 @@ export const cancelRoomBlock = async (req, res) => {
 
   const t = await database.transaction();
   req.transaction = t;
+  await RoomDb.findAll({
+    attributes: ['roomno'],
+    where: { roomno: { [Op.in]: blocks.map((b) => b.roomno) } },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
   await RoomBlock.update(
     { status: ROOM_BLOCK_CANCELLED, updatedBy: req.user.username },
     { where: { id: { [Op.in]: blocks.map((b) => b.id) } }, transaction: t }
@@ -3419,6 +3425,12 @@ export const bulkCancelRoomBlocks = async (req, res) => {
 
   const t = await database.transaction();
   req.transaction = t;
+  await RoomDb.findAll({
+    attributes: ['roomno'],
+    where: { roomno: { [Op.in]: roomnos } },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
   const today = todayInIndia();
   const scopes = [
     { start_date: { [Op.lte]: today }, end_date: { [Op.gte]: today } }
