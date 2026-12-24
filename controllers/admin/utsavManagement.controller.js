@@ -2361,6 +2361,7 @@ export const getSystemRoomAllocations = async (req, res) => {
   }
 
   // 4. Compute suggestions for all participants
+  const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
   const enrichedParticipants = participants.map((p, index) => {
     const cardnoClean = String(p.cardno || '').trim();
     const mobClean = String(p.mobno || '').trim();
@@ -2406,6 +2407,13 @@ export const getSystemRoomAllocations = async (req, res) => {
       suggestedRoom = p.roomno;
       allocationType = 'already_allotted';
       allocationReason = 'Current Allotment';
+    }
+
+    if (isBlockedBed(blockedBeds, suggestedRoom)) {
+      allocationReason = `${suggestedRoom} is blocked during this Utsav`;
+      suggestedRoom = '';
+      allocationType = 'unassigned';
+      ruleMatched = false;
     }
 
     return {
@@ -2466,7 +2474,9 @@ export const applyRoomAllocations = async (req, res) => {
   }
 
   const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
-  const toBlocked = allocations.filter((item) => isBlockedBed(blockedBeds, normalizeRoomLabel(item.roomno)));
+  const toBlocked = allocations.filter((item) =>
+    isBlockedBed(blockedBeds, item.roomno) || isBlockedBed(blockedBeds, normalizeRoomLabel(item.roomno))
+  );
   if (toBlocked.length > 0) {
     // A guest already holding the bed before it was blocked can be saved again unchanged.
     const holders = await UtsavBooking.findAll({
@@ -2479,7 +2489,7 @@ export const applyRoomAllocations = async (req, res) => {
       normalizeRoomLabel(b.roomno) === normalizeRoomLabel(item.roomno)
     ));
     if (refused.length > 0) {
-      const names = [...new Set(refused.map((item) => normalizeRoomLabel(item.roomno)))].join(', ');
+      const names = [...new Set(refused.map((item) => String(item.roomno).trim()))].join(', ');
       throw new ApiError(409, `Blocked during this Utsav: ${names}. Nothing was saved. Pick other beds or remove the block.`);
     }
   }
@@ -3766,6 +3776,12 @@ export const swapBeds = async (req, res) => {
         throw new ApiError(400, 'Both participants must currently have an allotted room to perform a mutual swap');
       }
 
+      const blockedBeds = await fetchUtsavBlockedBeds(utsavid, t);
+      const blockedRoom = [roomA, roomB].find((roomno) => isBlockedBed(blockedBeds, roomno));
+      if (blockedRoom) {
+        throw new ApiError(409, `${blockedRoom} is blocked during this Utsav. Move its guest to a free bed instead.`);
+      }
+
       // Server-side gender validation
       if (genderA !== genderB) {
         await t.rollback();
@@ -4733,8 +4749,8 @@ export const changeUtsavPackage = async (req, res) => {
   if (newRoomNo !== undefined) {
     finalRoomNo = (typeof newRoomNo === 'string' && newRoomNo.trim() !== '') ? newRoomNo.trim() : null;
     if (
-      normalizeRoomLabel(finalRoomNo) !== normalizeRoomLabel(booking.roomno) &&
-      isBlockedBed(await fetchUtsavBlockedBeds(booking.utsavid), finalRoomNo)
+      finalRoomNo !== (booking.roomno || '').trim() &&
+      isBlockedBed(await fetchUtsavBlockedBeds(booking.utsavid, t), finalRoomNo)
     ) {
       throw new ApiError(409, `${finalRoomNo} is blocked during this Utsav`);
     }

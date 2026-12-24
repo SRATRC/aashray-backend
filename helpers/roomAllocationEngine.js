@@ -48,8 +48,8 @@ function getRoomMeta(roomNumber) {
  * Group roomdb beds by room number, deriving capacity and meta.
  * Returns Map<roomNumber, { capacity, property, floor, gender, roomtype, beds[] }>
  */
-async function getRoomDbGrouped() {
-  const beds = await RoomDb.findAll({ raw: true });
+async function getRoomDbGrouped(transaction = null) {
+  const beds = await RoomDb.findAll({ raw: true, transaction });
   const groups = new Map();
 
   beds.forEach(bed => {
@@ -82,10 +82,10 @@ async function getRoomDbGrouped() {
  * Permanent blocks are left out: staff choose per event whether to open those rooms (is_blocked).
  * Returns Map<roomNumber, { beds: Set<letter>, all: boolean }>
  */
-export async function fetchUtsavBlockedBeds(utsavid) {
+export async function fetchUtsavBlockedBeds(utsavid, transaction = null) {
   const [utsav, packages] = await Promise.all([
-    UtsavDb.findByPk(utsavid, { attributes: ['start_date', 'end_date'], raw: true }),
-    UtsavPackagesDb.findAll({ where: { utsavid }, attributes: ['start_date', 'end_date'], raw: true })
+    UtsavDb.findByPk(utsavid, { attributes: ['start_date', 'end_date'], raw: true, transaction }),
+    UtsavPackagesDb.findAll({ where: { utsavid }, attributes: ['start_date', 'end_date'], raw: true, transaction })
   ]);
   const stays = [utsav, ...packages];
   const starts = stays.map(s => s?.start_date).filter(Boolean).sort();
@@ -93,7 +93,7 @@ export async function fetchUtsavBlockedBeds(utsavid) {
   const blocked = new Map();
   if (!starts.length || !ends.length) return blocked;
 
-  const roomnos = await fetchBlockedRoomnos(starts[0], ends[ends.length - 1], null, true);
+  const roomnos = await fetchBlockedRoomnos(starts[0], ends[ends.length - 1], transaction, true);
   if (!roomnos.length) return blocked;
 
   roomnos.forEach(roomno => {
@@ -102,7 +102,7 @@ export async function fetchUtsavBlockedBeds(utsavid) {
     if (!blocked.has(match[1])) blocked.set(match[1], { beds: new Set(), all: false });
     blocked.get(match[1]).beds.add(match[2]);
   });
-  const roomGroups = await getRoomDbGrouped();
+  const roomGroups = await getRoomDbGrouped(transaction);
   for (const [num, room] of blocked) {
     room.all = (roomGroups.get(num)?.beds || []).every(bed => room.beds.has(bed));
   }
