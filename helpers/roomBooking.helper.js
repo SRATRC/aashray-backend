@@ -346,13 +346,13 @@ export function isSeniorCitizen(dob, referenceDate = null) {
   return false;
 }
 
-const baseGender = (gender) =>
+export const baseGender = (gender) =>
   gender.endsWith('M') ? 'M' : gender.endsWith('F') ? 'F' : gender;
 
 const wantsGroundFloor = (floorPref, isSenior) =>
   Boolean(isSenior) || ['SC', 'ground', '1st'].includes(floorPref) || floorPref === true;
 
-const isGroundFloorRoom = (roomno) => {
+export const isGroundFloorRoom = (roomno) => {
   const number = parseInt(roomno, 10);
   return (number >= 1 && number <= 18) || (number >= 37 && number <= 48);
 };
