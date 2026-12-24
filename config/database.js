@@ -4,6 +4,12 @@ import { Sequelize } from 'sequelize';
 const { private_key } =
   process.env.NODE_ENV == 'qa' && JSON.parse(process.env.DB_CERT);
 
+// Sequelize prints every statement with its values. The WhatsApp session tables
+// hold private encryption keys, so their statements must never be printed.
+const logQuery = (sql) => {
+  if (!/wa_session/i.test(sql)) console.log(sql);
+};
+
 const sequelize = new Sequelize(
   process.env.DB_NAME,
   process.env.DB_USERNAME,
@@ -12,6 +18,7 @@ const sequelize = new Sequelize(
     host: process.env.DB_HOST,
     port: process.env.DB_PORT,
     dialect: 'mysql',
+    logging: logQuery,
     dialectOptions: {
       decimalNumbers: true,
       ssl: process.env.NODE_ENV == 'qa' && {

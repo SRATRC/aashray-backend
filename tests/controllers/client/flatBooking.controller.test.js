@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { app, sequelize } from '../../../app.js';
-import { CardDb, FlatBooking, FlatDb } from '../../../models/associations.js';
+import { CardDb, FlatBooking, FlatDb, RoomBooking } from '../../../models/associations.js';
 import {
   TYPE_FLAT,
   TYPE_ROOM,
@@ -32,6 +32,8 @@ describe('Flat Booking Integration Tests', () => {
   describe('Mumukshu Flat Booking as Primary Booking', () => {
     beforeEach(async () => {
       await FlatBooking.truncate();
+      // A room on the same nights blocks a flat booking, so clear other suites' rooms.
+      await RoomBooking.destroy({ where: {} });
     });
 
     it('should book flat successfully as primary booking', async () => {
@@ -136,6 +138,8 @@ describe('Flat Booking Integration Tests', () => {
   describe('Guest Flat Booking as Primary Booking', () => {
     beforeEach(async () => {
       await FlatBooking.truncate();
+      // A room on the same nights blocks a flat booking, so clear other suites' rooms.
+      await RoomBooking.destroy({ where: {} });
     });
 
     it('should book flat successfully for guest as primary booking', async () => {
@@ -222,6 +226,8 @@ describe('Flat Booking Integration Tests', () => {
   describe('Backward Compatibility - Deprecated Endpoints', () => {
     beforeEach(async () => {
       await FlatBooking.truncate();
+      // A room on the same nights blocks a flat booking, so clear other suites' rooms.
+      await RoomBooking.destroy({ where: {} });
     });
 
     it('should still work with deprecated mumukshu flat booking endpoint', async () => {

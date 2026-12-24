@@ -49,23 +49,4 @@ const UtsavFeedback = sequelize.define(
   }
 );
 
-UtsavFeedback.associate = (models) => {
-  UtsavFeedback.belongsTo(models.UtsavDb, {
-    foreignKey: 'utsav_id',
-    targetKey: 'id'
-  });
-
-  UtsavFeedback.belongsTo(models.CardDb, {
-    foreignKey: 'cardno',
-    targetKey: 'cardno'
-  });
-
-  UtsavFeedback.hasMany(models.UtsavFeedbackAnswer, {
-    foreignKey: 'feedback_id',
-    sourceKey: 'id',
-    as: 'answers',
-    onDelete: 'CASCADE'
-  });
-};
-
 export default UtsavFeedback;

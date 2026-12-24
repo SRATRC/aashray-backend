@@ -1,0 +1,74 @@
+name: Checks
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+# A new push to the same pull request replaces the run in progress.
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-tests:
+    # GitHub's own machines only. The repo is public and the self-hosted runner
+    # is the production server, so pull request code must never run there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: aashray_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    # Throwaway values. No real secret belongs in this file.
+    env:
+      NODE_ENV: test
+      LOG_DIR: /tmp/aashray-logs
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: root
+      DB_NAME: aashray_test
+      SECRET: ci-only
+      SESSION_SECRET: ci-only
+      RAZORPAY_KEY_ID: ci-only
+      RAZORPAY_KEY_SECRET: ci-only
+      RAZORPAY_WEBHOOK_SECRET: ci-only
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Same Node version as the production deploy.
+      - name: Use Node.js 23
+        uses: actions/setup-node@v4
+        with:
+          node-version: 23.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint:undef
+
+      # `npm test` runs the files one at a time, because they share one database.
+      # --ignore-scripts skips its lint step, which already ran above.
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: npm test --ignore-scripts -- --silent
