@@ -2372,8 +2372,11 @@ export const getSystemRoomAllocations = async (req, res) => {
     let allocationReason = 'No rule matched';
     let ruleMatched = false;
 
+    // A usual room that is blocked is skipped, so the later rules still apply (the current bed is kept).
+    const hostRoom = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+
     // Rule 1 & 3: Flat / Room Owner in flatdb
-    if (flatOwnerMap.has(cardnoClean)) {
+    if (flatOwnerMap.has(cardnoClean) && !isBlockedBed(blockedBeds, flatOwnerMap.get(cardnoClean))) {
       const fno = flatOwnerMap.get(cardnoClean);
       const fNum = parseInt(fno, 10);
       const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
@@ -2384,8 +2387,8 @@ export const getSystemRoomAllocations = async (req, res) => {
       ruleMatched = true;
     }
     // Rule 1: Host form allocation (co-owner or verified guest)
-    else if (formGuestMap.has(cardnoClean) || formGuestMap.has(mobClean)) {
-      const fno = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+    else if (hostRoom && !isBlockedBed(blockedBeds, hostRoom)) {
+      const fno = hostRoom;
       const fNum = parseInt(fno, 10);
       const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
       const prefix = isRcRoom ? 'Room ' : 'Flat ';
@@ -2395,7 +2398,7 @@ export const getSystemRoomAllocations = async (req, res) => {
       ruleMatched = true;
     }
     // Rule 2: International participant with pre/post general room booking
-    else if (isInternational && prePostRoomMap.has(cardnoClean)) {
+    else if (isInternational && prePostRoomMap.has(cardnoClean) && !isBlockedBed(blockedBeds, prePostRoomMap.get(cardnoClean).roomno)) {
       const prePost = prePostRoomMap.get(cardnoClean);
       suggestedRoom = prePost.roomno;
       allocationType = 'international_pre_post';
@@ -2403,17 +2406,10 @@ export const getSystemRoomAllocations = async (req, res) => {
       ruleMatched = true;
     }
     // Fallback: If room is already allotted in utsav_booking
-    else if (p.roomno && String(p.roomno).trim() !== '' && String(p.roomno).trim() !== '-') {
+    else if (p.roomno && String(p.roomno).trim() !== '' && String(p.roomno).trim() !== '-' && !isBlockedBed(blockedBeds, p.roomno)) {
       suggestedRoom = p.roomno;
       allocationType = 'already_allotted';
       allocationReason = 'Current Allotment';
-    }
-
-    if (isBlockedBed(blockedBeds, suggestedRoom)) {
-      allocationReason = `${suggestedRoom} is blocked during this Utsav`;
-      suggestedRoom = '';
-      allocationType = 'unassigned';
-      ruleMatched = false;
     }
 
     return {

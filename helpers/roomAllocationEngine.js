@@ -110,11 +110,11 @@ export async function fetchUtsavBlockedBeds(utsavid, transaction = null) {
 }
 
 /**
- * Whether a room label ('5A', 'Room 5_A', 'Room 5', 'Room 5_FLOOR') points at a blocked bed.
+ * Whether a room label ('5A', '5 A', 'Room 5_A', 'Room 5', 'Room 5_FLOOR') points at a blocked bed.
  * A label without a bed letter is blocked only when the whole room is.
  */
 export function isBlockedBed(blockedBeds, label) {
-  const match = String(label || '').trim().match(/^(?:Room\s*(?:No\.?|#)?\s*)?(\d+)(?:_?([A-Z]|FLOOR(?:_\d+)?))?$/i);
+  const match = String(label || '').trim().match(/^(?:Room\s*(?:No\.?|#)?\s*)?(\d+)(?:[\s_-]*([A-Z]|FLOOR(?:[\s_-]*\d+)?))?$/i);
   const room = match && blockedBeds.get(match[1]);
   if (!room) return false;
   return room.all || room.beds.has(String(match[2] || '').toUpperCase());
