@@ -81,7 +81,7 @@ export const createCard = async (req, res) => {
     if (!newCard) throw new ApiError(500, 'Failed to create card');
 
     // --- If this is a guest card, validate and insert relationship ---
-    if (res_status === 'GUEST') {
+    if (res_status === STATUS_GUEST) {
       if (!referenceCardno || !guestType) {
         throw new ApiError(400, 'Missing referenceCardno or guestType for GUEST');
       }

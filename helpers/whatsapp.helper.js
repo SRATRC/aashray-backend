@@ -3,7 +3,7 @@ import Sequelize from "sequelize";
 import { Op } from 'sequelize';
 import { CardDb, Transactions, UtsavDb, UtsavPackagesDb, ShibirDb, FoodDb, BulkFoodBooking } from "../models/associations.js";
 import moment from "moment-timezone";
-import { TYPE_ADHYAYAN, TYPE_TRAVEL, TYPE_ROOM, TYPE_UTSAV, RESEARCH_CENTRE, TYPE_FOOD, STATUS_RESIDENT } from "../config/constants.js";
+import { TYPE_ADHYAYAN, TYPE_TRAVEL, TYPE_ROOM, TYPE_UTSAV, RESEARCH_CENTRE, TYPE_FOOD, STATUS_RESIDENT, ROOM_STATUS_CHECKEDIN, ROOM_STATUS_CHECKEDOUT, ROOM_STATUS_PENDING_CHECKIN, STATUS_ADMIN_CANCELLED, STATUS_APPROVED, STATUS_AWAITING_CONFIRMATION, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_CREDITED, STATUS_GUEST, STATUS_PAYMENT_PENDING, STATUS_PENDING, STATUS_PROCEED_FOR_PAYMENT, STATUS_SEATSFULL_CANCELLED, STATUS_WAITING, STATUS_WRONGFORM_CANCELLED } from "../config/constants.js";
 import { sendWhatsAppMessage } from "../utils/sendWhatsAppMessage.js";
 import { formatWhatsAppPhone } from "../utils/phoneFormatter.js";
 import logger from "../config/logger.js";
@@ -337,10 +337,10 @@ export async function sendAdhyayanWhatsApp(user, adhyanBookingDetails = [], book
           const bookerName = user.issuedto || "";
           headerParam = attendeeName;
 
-          if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
+          if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
             template = "bn_adh_gu_b_wg";
             bodyParams = [bookerName, shibir.name || "", "waiting"];
-          } else if (bookingStatus === "pending" || bookingStatus.includes("pend")) {
+          } else if (bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) {
             template = isNRI ? "bn_adh_gu_b_ppg_nri" : "bn_adh_gu_b_ppg";
             bodyParams = [bookerName, shibir.name || "", "payment pending"];
           } else {
@@ -356,10 +356,10 @@ export async function sendAdhyayanWhatsApp(user, adhyanBookingDetails = [], book
           const attendeeName = user.issuedto || "";
           headerParam = bookerName;
 
-          if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
+          if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
             template = "bn_adh_gu_f_wg";
             bodyParams = [attendeeName, shibir.name || "", "waiting"];
-          } else if (bookingStatus === "pending" || bookingStatus.includes("pend")) {
+          } else if (bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) {
             template = "bn_adh_gu_f_ppg";
             bodyParams = [attendeeName, shibir.name || "", "payment pending"];
           } else {
@@ -367,10 +367,10 @@ export async function sendAdhyayanWhatsApp(user, adhyanBookingDetails = [], book
             bodyParams = [attendeeName, shibir.name || ""];
           }
         } else {
-          if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
+          if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
             template = "bn_adh_s_b_w";
             bodyParams = [user.issuedto || "", shibir.name || "", "waiting"];
-          } else if (bookingStatus === "pending" || bookingStatus.includes("pend")) {
+          } else if (bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) {
             template = isNRI ? "bn_adh_s_b_ppg_nri" : "bn_adh_s_b_ppg";
             bodyParams = [user.issuedto || "", shibir.name || "", "payment pending"];
           } else {
@@ -396,9 +396,9 @@ export async function sendAdhyayanWhatsApp(user, adhyanBookingDetails = [], book
         }
       } else {
         // tolerant template selection for non-Research Centre
-        if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
+        if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
           template = "booking_adhyayan_self_waiting_for";
-        } else if (bookingStatus === "pending" || bookingStatus.includes("pend")) {
+        } else if (bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) {
           template = "booking_adhyayan_self_pending_for";
         } else {
           template = "booking_adhyayan_self_confirmed";
@@ -556,11 +556,11 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
       const bookingStatus = rawStatus.trim().toLowerCase();
 
       // Normalize status to waiting, pending, or confirmed
-      let statusNormalized = "confirmed";
-      if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
-        statusNormalized = "waiting";
-      } else if ((bookingStatus === "pending" || bookingStatus.includes("pend")) && !bookingStatus.includes("checkin")) {
-        statusNormalized = "pending";
+      let statusNormalized = STATUS_CONFIRMED;
+      if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
+        statusNormalized = STATUS_WAITING;
+      } else if ((bookingStatus === STATUS_PENDING || bookingStatus.includes("pend")) && !bookingStatus.includes("checkin")) {
+        statusNormalized = STATUS_PENDING;
       }
 
       const isGuestBy = bookedForUser && bookedForUser.cardno !== user.cardno;
@@ -615,10 +615,10 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
           const bookerName = user.issuedto || "";
           headerParam = attendeeName;
 
-          if (statusNormalized === "waiting") {
+          if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_gu_b_w";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
-          } else if (statusNormalized === "pending") {
+          } else if (statusNormalized === STATUS_PENDING) {
             template = isNRI ? "bn_sha_gu_b_ppg_nri" : "bn_sha_gu_b_ppg";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];
           } else {
@@ -632,10 +632,10 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
           const attendeeName = user.issuedto || "";
           headerParam = bookerName;
 
-          if (statusNormalized === "waiting") {
+          if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_gu_f_wg";
             bodyParams = [attendeeName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
-          } else if (statusNormalized === "pending") {
+          } else if (statusNormalized === STATUS_PENDING) {
             template = "bn_sha_gu_f_pp";
             bodyParams = [attendeeName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];
           } else {
@@ -645,10 +645,10 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
         } else {
           const bookerName = user.issuedto || "";
 
-          if (statusNormalized === "waiting") {
+          if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_s_b_w";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
-          } else if (statusNormalized === "pending") {
+          } else if (statusNormalized === STATUS_PENDING) {
             template = isNRI ? "bn_sha_s_b_ppg_nri" : "bn_sha_s_b_ppg";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];
           } else {
@@ -733,7 +733,7 @@ export async function sendTravelWhatsApp(user, travelBookingDetails = [], booked
       let bodyParams = [];
       let headerParam = "";
 
-      const isAwaiting = status === "awaiting confirmation" || status.includes("await");
+      const isAwaiting = status === STATUS_AWAITING_CONFIRMATION || status.includes("await");
 
       if (isAwaiting) {
         const isGuestBy = bookedForUser && bookedForUser.cardno !== user.cardno;
@@ -771,8 +771,8 @@ export async function sendTravelWhatsApp(user, travelBookingDetails = [], booked
         }
       } else {
         template = "booking_travel_confirmed";
-        if (status === "waiting" || status.startsWith("wait")) template = "booking_travel_waiting";
-        else if (status === "pending" || status.includes("pend")) {
+        if (status === STATUS_WAITING || status.startsWith("wait")) template = "booking_travel_waiting";
+        else if (status === STATUS_PENDING || status.includes("pend")) {
           template = "";
         }
 
@@ -962,9 +962,9 @@ export async function sendUtsavWhatsApp(user, utsavBookingDetails = [], bookedFo
       let headerParam = "";
       let includeButton = false;
 
-      const isWaiting = status === "waiting" || status.includes("wait");
-      const isPending = status === "pending" || status.includes("pend") || status.includes("pay");
-      const isConfirmed = status === "confirmed" || status.includes("confirm") || status.includes("complete");
+      const isWaiting = status === STATUS_WAITING || status.includes("wait");
+      const isPending = status === STATUS_PAYMENT_PENDING || status.includes("pend") || status.includes("pay");
+      const isConfirmed = status === STATUS_CONFIRMED || status.includes("confirm") || status.includes("complete");
 
       const isGuestBy = bookedForUser && bookedForUser.cardno !== user.cardno;
       const isGuestFor = b.bookedBy && b.bookedBy !== user.cardno;
@@ -1138,11 +1138,11 @@ export async function sendFlatWhatsApp(user, flatBookingDetails = [], bookedForU
       const bookingId = String(b.bookingid || b.bookingId || b.id || "");
       const rawStatus = (b.status === undefined || b.status === null || String(b.status).trim() === "") ? "pending" : String(b.status);
       const bookingStatus = rawStatus.trim().toLowerCase();
-      const isPaymentPending = bookingStatus === "payment pending" || bookingStatus === "pending" || (bookingStatus.includes("payment") && !bookingStatus.includes("checkin"));
+      const isPaymentPending = bookingStatus === "payment pending" || bookingStatus === STATUS_PAYMENT_PENDING || (bookingStatus.includes("payment") && !bookingStatus.includes("checkin"));
 
       // Phase 1: no correct flat-waiting template yet — skip waiting flats to
       // avoid sending the wrong "confirmed" message.
-      if (bookingStatus === "waiting" || bookingStatus.startsWith("wait")) {
+      if (bookingStatus === STATUS_WAITING || bookingStatus.startsWith("wait")) {
         continue;
       }
 
@@ -1337,8 +1337,8 @@ export async function sendWifiRequestWhatsApp(cardno, username, status, code = n
     ];
 
     // Append dynamic store-link buttons for the approved template
-    if (status === 'approved') {
-      const isPR = user.res_status === 'PR';
+    if (status === STATUS_APPROVED) {
+      const isPR = user.res_status === STATUS_RESIDENT;
       const androidSuffix = isPR ? 'wifiap2' : 'wifiat2';
       const iosSuffix = isPR ? 'wifiip2' : 'wifiit2';
       components.push(
@@ -1436,11 +1436,11 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
         let parameters = [];
 
         // --- TRANSITION LOGIC FOR ATTENDEE (SELF/GUEST REGARDLESS OF BOOKER) ---
-        if (prevStatusNormalized === "waiting") {
-          if (newStatus === "cancelled") {
+        if (prevStatusNormalized === STATUS_WAITING) {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_s_b_w2cn";
             parameters = [attendeeName, shibirName, "cancelled"];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             templateName = "bk_adh_s_b_w2acn";
             parameters = [attendeeName, shibirName, "admin cancelled"];
           } else if (isPendingStatus(newStatus)) {
@@ -1453,10 +1453,10 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
             parameters = [attendeeName, shibirName];
           }
         } else if (isPendingStatus(prevStatusNormalized)) {
-          if (newStatus === "cancelled") {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_s_b_ppg2cn";
             parameters = [attendeeName, shibirName, "cancelled"];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             if (updatedBy === "admin") {
               templateName = "bk_adh_s_b_ppg2acn_c";
             } else {
@@ -1472,14 +1472,14 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
             parameters = [attendeeName, shibirName, paymentId];
           }
         } else if (isConfirmedStatus(prevStatusNormalized)) {
-          if (newStatus === "cancelled") {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_s_b_cf2cn";
             parameters = [attendeeName, shibirName, "cancelled"];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             templateName = "bk_adh_s_b_cf2acn";
             parameters = [attendeeName, shibirName, "admin cancelled"];
           }
-        } else if (prevStatusNormalized === "cancelled") {
+        } else if (prevStatusNormalized === STATUS_CANCELLED) {
           if (isConfirmedStatus(newStatus)) {
             templateName = "bk_adh_s_b_canc2conf";
             const transaction = await Transactions.findOne({
@@ -1488,7 +1488,7 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
             const paymentId = transaction?.razorpay_order_id || transaction?.id || "N/A";
             parameters = [attendeeName, shibirName, paymentId];
           }
-        } else if (prevStatusNormalized === "admin cancelled") {
+        } else if (prevStatusNormalized === STATUS_ADMIN_CANCELLED) {
           if (isConfirmedStatus(newStatus)) {
             templateName = "bk_adh_s_b_adcanc2conf";
             const transaction = await Transactions.findOne({
@@ -1529,11 +1529,11 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
         let parameters = [];
 
         // --- TRANSITION LOGIC FOR BOOKER (GUEST) ---
-        if (prevStatusNormalized === "waiting") {
-          if (newStatus === "cancelled") {
+        if (prevStatusNormalized === STATUS_WAITING) {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_gu_b_wg2cn";
             parameters = [bookerName, shibirName, "cancelled", attendeeName];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             templateName = "bk_adh_gu_b_wg2acn";
             parameters = [bookerName, shibirName, "admin cancelled", attendeeName];
           } else if (isPendingStatus(newStatus)) {
@@ -1544,10 +1544,10 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
             parameters = [bookerName, shibirName, attendeeName];
           }
         } else if (isPendingStatus(prevStatusNormalized)) {
-          if (newStatus === "cancelled") {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_gu_b_ppg2cn";
             parameters = [bookerName, shibirName, "cancelled", attendeeName];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             if (updatedBy === "admin") {
               templateName = "bk_adh_gu_b_ppg2acn_c";
             } else {
@@ -1563,19 +1563,19 @@ export async function sendAdhyayanStatusChangeWhatsApp(booking, adhyayan, previo
             parameters = [bookerName, shibirName, paymentId, attendeeName];
           }
         } else if (isConfirmedStatus(prevStatusNormalized)) {
-          if (newStatus === "cancelled") {
+          if (newStatus === STATUS_CANCELLED) {
             templateName = "bk_adh_gu_b_cnfm2canc";
             parameters = [bookerName, shibirName, "cancelled", attendeeName];
-          } else if (newStatus === "admin cancelled") {
+          } else if (newStatus === STATUS_ADMIN_CANCELLED) {
             templateName = "bk_adh_gu_b_cf2acn";
             parameters = [bookerName, shibirName, "admin cancelled", attendeeName];
           }
-        } else if (prevStatusNormalized === "cancelled") {
+        } else if (prevStatusNormalized === STATUS_CANCELLED) {
           if (isConfirmedStatus(newStatus)) {
             templateName = "bk_adh_gu_b_canc2conf";
             parameters = [bookerName, shibirName, attendeeName];
           }
-        } else if (prevStatusNormalized === "admin cancelled") {
+        } else if (prevStatusNormalized === STATUS_ADMIN_CANCELLED) {
           if (isConfirmedStatus(newStatus)) {
             templateName = "bk_adh_gu_b_adcanc2conf";
             parameters = [bookerName, shibirName, attendeeName];
@@ -1637,12 +1637,12 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
     const roomTypeStr = (booking.roomtype || "").toLowerCase().includes("nac") ? "non-ac" : "ac";
 
     let creditsRefunded = options.credits || 0;
-    if ((newStatus === "cancelled" || newStatus === "admin cancelled") && !creditsRefunded) {
+    if ((newStatus === STATUS_CANCELLED || newStatus === STATUS_ADMIN_CANCELLED) && !creditsRefunded) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
       if (transaction) {
-        if (transaction.status === "credited") {
+        if (transaction.status === STATUS_CREDITED) {
           creditsRefunded = transaction.amount;
         } else {
           const totalAmount = (transaction.amount || 0) + (transaction.discount || 0);
@@ -1657,11 +1657,11 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "waiting") {
-        if (newStatus === "cancelled") {
+      if (prevStatusNormalized === STATUS_WAITING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_sha_s_b_w2cn";
           parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled"];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_sha_s_b_w2acn";
           parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "admin cancelled"];
         } else if (isPendingStatus(newStatus)) {
@@ -1674,10 +1674,10 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
           parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "pending checkin"];
         }
       } else if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_sha_s_b_ppg2can";
           parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled"];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_sha_s_b_ppg2acn_c";
           } else {
@@ -1688,29 +1688,29 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
           templateName = "bk_sha_s_b_ppg2pgci";
           parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "pending checkin"];
         }
-      } else if (prevStatusNormalized === "pending checkin" || prevStatusNormalized === "pending_checkin") {
-        if (newStatus === "cancelled") {
-          if (hasBooker || attendeeCard?.res_status === "GUEST") {
+      } else if (prevStatusNormalized === ROOM_STATUS_PENDING_CHECKIN || prevStatusNormalized === "pending_checkin") {
+        if (newStatus === STATUS_CANCELLED) {
+          if (hasBooker || attendeeCard?.res_status === STATUS_GUEST) {
             templateName = "bk_sha_gu_f_pndgchki2canc_";
             parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled", bookerName || "Admin"];
           } else {
             templateName = "bk_sha_s_b_pgci2cn";
             parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled", creditsStr];
           }
-        } else if (newStatus === "admin cancelled") {
-          if (hasBooker || attendeeCard?.res_status === "GUEST") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
+          if (hasBooker || attendeeCard?.res_status === STATUS_GUEST) {
             templateName = "bk_sha_gu_f_pgci2acn";
             parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "admin cancelled", bookerName || "Admin"];
           } else {
             templateName = "bk_sha_s_b_pgci2acan";
             parameters = [attendeeName, roomTypeStr, checkinFormatted, checkoutFormatted, "admin cancelled", creditsStr];
           }
-        } else if (newStatus === "checkedin" || newStatus === "checked_in") {
+        } else if (newStatus === ROOM_STATUS_CHECKEDIN || newStatus === "checked_in") {
           templateName = "bk_sha_s_b_pci2ci";
           parameters = [attendeeName, booking.roomno || "NA"];
         }
-      } else if (prevStatusNormalized === "checkedin" || prevStatusNormalized === "checked_in") {
-        if (newStatus === "checkedout" || newStatus === "checked_out") {
+      } else if (prevStatusNormalized === ROOM_STATUS_CHECKEDIN || prevStatusNormalized === "checked_in") {
+        if (newStatus === ROOM_STATUS_CHECKEDOUT || newStatus === "checked_out") {
           const lateFee = options.lateFee || 0;
           if (lateFee > 0) {
             templateName = "bk_sha_s_b_ci2co_lcf";
@@ -1744,11 +1744,11 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "waiting") {
-        if (newStatus === "cancelled") {
+      if (prevStatusNormalized === STATUS_WAITING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_sha_gu_b_wtg2cnfm";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled", attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_sha_gu_b_w2acn";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "admin cancelled", attendeeName];
         } else if (isPendingStatus(newStatus)) {
@@ -1759,10 +1759,10 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "pending checkin", attendeeName];
         }
       } else if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_sha_gu_b_ppg2cn";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled", attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_sha_gu_b_ppg2acn_c";
           } else {
@@ -1773,11 +1773,11 @@ export async function sendRoomStatusChangeWhatsApp(booking, previousStatus, opti
           templateName = "bk_sha_gu_b_pypnd2pndchki";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "pending checkin", attendeeName];
         }
-      } else if (prevStatusNormalized === "pending checkin" || prevStatusNormalized === "pending_checkin") {
-        if (newStatus === "cancelled") {
+      } else if (prevStatusNormalized === ROOM_STATUS_PENDING_CHECKIN || prevStatusNormalized === "pending_checkin") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_sha_gu_b_pndgchki2canc";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "cancelled", creditsStr, attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_sha_gu_b_pgci2acn";
           parameters = [bookerName, roomTypeStr, checkinFormatted, checkoutFormatted, "admin cancelled", creditsStr, attendeeName];
         }
@@ -1830,12 +1830,12 @@ export async function sendFlatStatusChangeWhatsApp(booking, previousStatus, opti
     const flatNoStr = String(booking.flatno || "");
 
     let creditsRefunded = options.credits || 0;
-    if ((newStatus === "cancelled" || newStatus === "admin cancelled") && !creditsRefunded) {
+    if ((newStatus === STATUS_CANCELLED || newStatus === STATUS_ADMIN_CANCELLED) && !creditsRefunded) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
       if (transaction) {
-        if (transaction.status === "credited") {
+        if (transaction.status === STATUS_CREDITED) {
           creditsRefunded = transaction.amount;
         } else {
           const totalAmount = (transaction.amount || 0) + (transaction.discount || 0);
@@ -1861,10 +1861,10 @@ export async function sendFlatStatusChangeWhatsApp(booking, previousStatus, opti
       let parameters = [];
 
       if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_flt_gu_b_ppg2canc";
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "cancelled", attendeeName, flatNoStr];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_flt_gu_b_ppg2acn_cron";
             parameters = [bookerName, checkinFormatted, checkoutFormatted, attendeeName, flatNoStr, "admin cancelled"];
@@ -1877,18 +1877,18 @@ export async function sendFlatStatusChangeWhatsApp(booking, previousStatus, opti
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "confirmed", attendeeName, flatNoStr, paymentId];
         }
       } else if (isConfirmedStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_flt_gu_b_conf2canc_wcre";
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "cancelled", attendeeName, flatNoStr, creditsStr];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_flt_gu_b_conf2adcanc_wcre";
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "admin cancelled", attendeeName, flatNoStr, creditsStr];
-        } else if (newStatus === "checkedin" || newStatus === "checked_in") {
+        } else if (newStatus === ROOM_STATUS_CHECKEDIN || newStatus === "checked_in") {
           templateName = "bk_flt_gu_b_conf2chki";
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "checked in", attendeeName, flatNoStr];
         }
-      } else if (prevStatusNormalized === "checkedin" || prevStatusNormalized === "checked_in") {
-        if (newStatus === "checkedout" || newStatus === "checked_out") {
+      } else if (prevStatusNormalized === ROOM_STATUS_CHECKEDIN || prevStatusNormalized === "checked_in") {
+        if (newStatus === ROOM_STATUS_CHECKEDOUT || newStatus === "checked_out") {
           templateName = "bk_flt_gu_b_chki2chko";
           parameters = [bookerName, checkinFormatted, checkoutFormatted, "checked out", attendeeName, flatNoStr];
         }
@@ -1915,10 +1915,10 @@ export async function sendFlatStatusChangeWhatsApp(booking, previousStatus, opti
       let parameters = [];
 
       if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_flt_gu_f_ppg2canc";
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "cancelled", bookerName, flatNoStr];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_flt_gu_f_ppg2acn_cron";
             parameters = [attendeeName, checkinFormatted, checkoutFormatted, bookerName, flatNoStr, "admin cancelled"];
@@ -1931,18 +1931,18 @@ export async function sendFlatStatusChangeWhatsApp(booking, previousStatus, opti
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "confirmed", bookerName, flatNoStr];
         }
       } else if (isConfirmedStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_flt_gu_f_conf2canc";
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "cancelled", bookerName, flatNoStr];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_flt_gu_f_conf2adcanc";
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "admin cancelled", bookerName, flatNoStr];
-        } else if (newStatus === "checkedin" || newStatus === "checked_in") {
+        } else if (newStatus === ROOM_STATUS_CHECKEDIN || newStatus === "checked_in") {
           templateName = "bk_flt_gu_f_conf2chki";
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "checked in", bookerName, flatNoStr];
         }
-      } else if (prevStatusNormalized === "checkedin" || prevStatusNormalized === "checked_in") {
-        if (newStatus === "checkedout" || newStatus === "checked_out") {
+      } else if (prevStatusNormalized === ROOM_STATUS_CHECKEDIN || prevStatusNormalized === "checked_in") {
+        if (newStatus === ROOM_STATUS_CHECKEDOUT || newStatus === "checked_out") {
           templateName = "bk_flt_gu_f_chki2chko";
           parameters = [attendeeName, checkinFormatted, checkoutFormatted, "checked out", bookerName, flatNoStr];
         }
@@ -2009,12 +2009,12 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
     const drop = booking.dropoffpoint || booking.drop_point || "";
 
     let creditsRefunded = options.credits || 0;
-    if ((newStatus === "cancelled" || newStatus === "admin cancelled") && !creditsRefunded) {
+    if ((newStatus === STATUS_CANCELLED || newStatus === STATUS_ADMIN_CANCELLED) && !creditsRefunded) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
       if (transaction) {
-        if (transaction.status === "credited") {
+        if (transaction.status === STATUS_CREDITED) {
           creditsRefunded = transaction.amount || 0;
         }
       }
@@ -2023,7 +2023,7 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
 
     // Resolve payment ID for confirmations
     let paymentId = options.razorpay_payment_id || options.paymentId || "";
-    if (!paymentId && newStatus === "confirmed") {
+    if (!paymentId && newStatus === STATUS_CONFIRMED) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
@@ -2035,43 +2035,43 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "awaiting confirmation") {
-        if ((newStatus === "proceed for payment" || newStatus === "payment pending" || newStatus === "pending") && !hasBooker) {
+      if (prevStatusNormalized === STATUS_AWAITING_CONFIRMATION) {
+        if ((newStatus === STATUS_PROCEED_FOR_PAYMENT || newStatus === "payment pending" || newStatus === STATUS_PAYMENT_PENDING) && !hasBooker) {
           const isAttendeeNRI = attendeeCard && attendeeCard.country && String(attendeeCard.country).trim().toLowerCase() !== 'india';
           templateName = isAttendeeNRI ? "bk_pvs_s_b_awc2ppg_nri" : "bk_pvs_s_b_awc2ppg";
           parameters = [attendeeName, pickup, drop, "proceed for payment", dateFormatted];
-        } else if (newStatus === "admin cancelled") {
-          if (booking.admin_comments === "admin_cancel_wrong_form" || newStatus === "wrong form cancel") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
+          if (booking.admin_comments === "admin_cancel_wrong_form" || newStatus === STATUS_WRONGFORM_CANCELLED) {
             templateName = "bk_pvs_s_b_awc2acn_wff";
-          } else if (booking.admin_comments === "admin_cancel_seats_full" || newStatus === "seats full cancel") {
+          } else if (booking.admin_comments === "admin_cancel_seats_full" || newStatus === STATUS_SEATSFULL_CANCELLED) {
             templateName = "bk_pvs_s_b_awc2acn_asf";
           } else {
             templateName = "bk_pvs_s_b_awc2acn";
           }
           parameters = [attendeeName, pickup, drop, "admin cancelled", dateFormatted];
-        } else if (newStatus === "cancelled") {
+        } else if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_s_b_awc2cn";
           parameters = [attendeeName, pickup, drop, "cancelled", dateFormatted];
-        } else if (newStatus === "confirmed") {
+        } else if (newStatus === STATUS_CONFIRMED) {
           templateName = "bk_pvs_s_b_pypdg2conf";
           parameters = [attendeeName, dateFormatted, pickup, drop, paymentId];
         }
-      } else if (prevStatusNormalized === "proceed for payment" || prevStatusNormalized === "payment pending" || prevStatusNormalized === "pending") {
-        if (newStatus === "cancelled") {
+      } else if (prevStatusNormalized === STATUS_PROCEED_FOR_PAYMENT || prevStatusNormalized === "payment pending" || prevStatusNormalized === STATUS_PAYMENT_PENDING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_s_b_ppg2cn";
           parameters = [attendeeName, pickup, drop, "cancelled", dateFormatted];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_pvs_s_b_ppg2acn";
           parameters = [attendeeName, pickup, drop, "admin cancelled", dateFormatted];
-        } else if (newStatus === "confirmed") {
+        } else if (newStatus === STATUS_CONFIRMED) {
           templateName = "bk_pvs_s_b_pypdg2conf";
           parameters = [attendeeName, dateFormatted, pickup, drop, paymentId];
         }
-      } else if (prevStatusNormalized === "confirmed") {
-        if (newStatus === "cancelled") {
+      } else if (prevStatusNormalized === STATUS_CONFIRMED) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_s_b_cf2cn";
           parameters = [attendeeName, pickup, drop, "cancelled", dateFormatted];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (hasBooker || !(creditsRefunded > 0)) {
             templateName = "bk_pvs_s_b_cf2acn_woc";
             parameters = [attendeeName, pickup, drop, "admin cancelled", dateFormatted];
@@ -2080,8 +2080,8 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
             parameters = [attendeeName, pickup, drop, "admin cancelled", dateFormatted, creditsStr];
           }
         }
-      } else if (prevStatusNormalized === "cancelled") {
-        if (newStatus === "admin cancelled" && creditsRefunded > 0) {
+      } else if (prevStatusNormalized === STATUS_CANCELLED) {
+        if (newStatus === STATUS_ADMIN_CANCELLED && creditsRefunded > 0) {
           if (!hasBooker) {
             templateName = "bk_pvs_s_b_canc2adcanc_wcre";
             parameters = [attendeeName, pickup, drop, "admin cancelled", dateFormatted, creditsStr];
@@ -2109,43 +2109,43 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "awaiting confirmation") {
-        if (newStatus === "proceed for payment" || newStatus === "payment pending" || newStatus === "pending") {
+      if (prevStatusNormalized === STATUS_AWAITING_CONFIRMATION) {
+        if (newStatus === STATUS_PROCEED_FOR_PAYMENT || newStatus === "payment pending" || newStatus === STATUS_PAYMENT_PENDING) {
           const isBookerNRI = bookerCard && bookerCard.country && String(bookerCard.country).trim().toLowerCase() !== 'india';
           templateName = isBookerNRI ? "bk_pvs_mu_b_awc2ppg_nri" : "bk_pvs_mu_b_awc2ppg";
           parameters = [bookerName, pickup, drop, "proceed for payment", dateFormatted, attendeeName];
-        } else if (newStatus === "admin cancelled") {
-          if (booking.admin_comments === "admin_cancel_wrong_form" || newStatus === "wrong form cancel") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
+          if (booking.admin_comments === "admin_cancel_wrong_form" || newStatus === STATUS_WRONGFORM_CANCELLED) {
             templateName = "bk_pvs_mu_b_awc2acn_wff";
-          } else if (booking.admin_comments === "admin_cancel_seats_full" || newStatus === "seats full cancel") {
+          } else if (booking.admin_comments === "admin_cancel_seats_full" || newStatus === STATUS_SEATSFULL_CANCELLED) {
             templateName = "bk_pvs_mu_b_awc2acn_asf";
           } else {
             templateName = "bk_pvs_mu_b_awc2acn";
           }
           parameters = [bookerName, pickup, drop, "admin cancelled", dateFormatted, attendeeName];
-        } else if (newStatus === "cancelled") {
+        } else if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_mu_b_awtconf2canc";
           parameters = [bookerName, pickup, drop, "cancelled", dateFormatted, attendeeName];
-        } else if (newStatus === "confirmed") {
+        } else if (newStatus === STATUS_CONFIRMED) {
           templateName = "bk_pvs_mu_b_pympndg2conf";
           parameters = [bookerName, attendeeName, dateFormatted, pickup, drop, paymentId];
         }
-      } else if (prevStatusNormalized === "proceed for payment" || prevStatusNormalized === "payment pending" || prevStatusNormalized === "pending") {
-        if (newStatus === "cancelled") {
+      } else if (prevStatusNormalized === STATUS_PROCEED_FOR_PAYMENT || prevStatusNormalized === "payment pending" || prevStatusNormalized === STATUS_PAYMENT_PENDING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_mu_b_ppg2cn";
           parameters = [bookerName, pickup, drop, "cancelled", dateFormatted, attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_pvs_mu_b_ppg2acn";
           parameters = [bookerName, pickup, drop, "admin cancelled", dateFormatted, attendeeName];
-        } else if (newStatus === "confirmed") {
+        } else if (newStatus === STATUS_CONFIRMED) {
           templateName = "bk_pvs_mu_b_pympndg2conf";
           parameters = [bookerName, attendeeName, dateFormatted, pickup, drop, paymentId];
         }
-      } else if (prevStatusNormalized === "confirmed") {
-        if (newStatus === "cancelled") {
+      } else if (prevStatusNormalized === STATUS_CONFIRMED) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_pvs_mu_b_conf2canc";
           parameters = [bookerName, pickup, drop, "cancelled", dateFormatted, attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (creditsRefunded > 0) {
             templateName = "bk_pvs_mu_b_cf2acn_wc";
             parameters = [bookerName, pickup, drop, "admin cancelled", dateFormatted, creditsStr, attendeeName];
@@ -2154,8 +2154,8 @@ export async function sendTravelStatusChangeWhatsApp(booking, previousStatus, op
             parameters = [bookerName, pickup, drop, "admin cancelled", dateFormatted, attendeeName];
           }
         }
-      } else if (prevStatusNormalized === "cancelled") {
-        if (newStatus === "admin cancelled" && creditsRefunded > 0) {
+      } else if (prevStatusNormalized === STATUS_CANCELLED) {
+        if (newStatus === STATUS_ADMIN_CANCELLED && creditsRefunded > 0) {
           templateName = "bk_pvs_mu_b_canc2adcanc_wcre";
           parameters = [bookerName, pickup, drop, "admin cancelled", dateFormatted, creditsStr, attendeeName];
         }
@@ -2248,14 +2248,14 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
 
     // 5. Determine credit refunds
     let creditsRefunded = options.credits || 0;
-    if ((newStatus === "cancelled" || newStatus === "admin cancelled") && !creditsRefunded) {
+    if ((newStatus === STATUS_CANCELLED || newStatus === STATUS_ADMIN_CANCELLED) && !creditsRefunded) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
       if (transaction) {
-        if (transaction.status === "credited") {
+        if (transaction.status === STATUS_CREDITED) {
           creditsRefunded = transaction.amount || 0;
-        } else if (newStatus === "cancelled") {
+        } else if (newStatus === STATUS_CANCELLED) {
           const totalAmount = (transaction.amount || 0) + (transaction.discount || 0);
           creditsRefunded = ["completed", "cash completed", "payment completed"].includes(transaction.status) ? totalAmount : (transaction.discount || 0);
         }
@@ -2265,7 +2265,7 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
 
     // 6. Resolve payment ID for confirmed status
     let paymentId = options.paymentId || "";
-    if (!paymentId && newStatus === "confirmed") {
+    if (!paymentId && newStatus === STATUS_CONFIRMED) {
       const transaction = await Transactions.findOne({
         where: { bookingid: booking.bookingid || booking.id }
       }).catch(() => null);
@@ -2280,11 +2280,11 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "waiting") {
-        if (newStatus === "cancelled") {
+      if (prevStatusNormalized === STATUS_WAITING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_s_b_w2cn";
           parameters = [attendeeName, utsavName, packageName, "cancelled"];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_usv_s_b_w2acn";
           parameters = [attendeeName, utsavName, packageName, "admin cancelled"];
         } else if (isPendingStatus(newStatus) && !hasBooker) {
@@ -2300,10 +2300,10 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
           }
         }
       } else if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_s_b_pymtpndg2canc";
           parameters = [attendeeName, utsavName, packageName, "cancelled"];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_usv_s_b_ppg2acn_c";
           } else {
@@ -2320,13 +2320,13 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
           }
         }
       } else if (isConfirmedStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_s_b_cf2cn";
           parameters = [attendeeName, utsavName, packageName, "cancelled"];
-        } else if (newStatus === "checkedin" || newStatus === "checked_in") {
+        } else if (newStatus === ROOM_STATUS_CHECKEDIN || newStatus === "checked_in") {
           templateName = "bk_usv_s_b_cf2ci";
           parameters = [attendeeName, booking.roomno || options.roomno || "NA"];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (creditsRefunded > 0 && !hasBooker) {
             templateName = "bk_usv_s_b_cf2acn_wc";
             parameters = [attendeeName, utsavName, packageName, "admin cancelled", creditsStr];
@@ -2335,8 +2335,8 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
             parameters = [attendeeName, utsavName, packageName, "admin cancelled"];
           }
         }
-      } else if (prevStatusNormalized === "cancelled") {
-        if (newStatus === "admin cancelled" && creditsRefunded > 0 && !hasBooker) {
+      } else if (prevStatusNormalized === STATUS_CANCELLED) {
+        if (newStatus === STATUS_ADMIN_CANCELLED && creditsRefunded > 0 && !hasBooker) {
           templateName = "bk_usv_s_b_canc2adcanc_wcre";
           parameters = [attendeeName, utsavName, packageName, "admin cancelled", creditsStr];
         }
@@ -2371,11 +2371,11 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
       let templateName = null;
       let parameters = [];
 
-      if (prevStatusNormalized === "waiting") {
-        if (newStatus === "cancelled") {
+      if (prevStatusNormalized === STATUS_WAITING) {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_gu_b_wtng2canc";
           parameters = [bookerName, utsavName, packageName, "cancelled", attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           templateName = "bk_usv_gu_b_w2acn";
           parameters = [bookerName, utsavName, packageName, "admin cancelled", attendeeName];
         } else if (isPendingStatus(newStatus)) {
@@ -2391,10 +2391,10 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
           }
         }
       } else if (isPendingStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_gu_b_pymtpndg2canc";
           parameters = [bookerName, utsavName, packageName, "cancelled", attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (updatedBy === "cron" || options.isCron) {
             templateName = "bk_usv_gu_b_ppg2acn_c";
           } else {
@@ -2411,10 +2411,10 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
           }
         }
       } else if (isConfirmedStatus(prevStatusNormalized)) {
-        if (newStatus === "cancelled") {
+        if (newStatus === STATUS_CANCELLED) {
           templateName = "bk_usv_gu_b_cnfc2canc";
           parameters = [bookerName, utsavName, packageName, "cancelled", attendeeName];
-        } else if (newStatus === "admin cancelled") {
+        } else if (newStatus === STATUS_ADMIN_CANCELLED) {
           if (creditsRefunded > 0) {
             templateName = "bk_usv_gu_b_cf2acn_wc";
             parameters = [bookerName, utsavName, packageName, "admin cancelled", creditsStr, attendeeName];
@@ -2423,8 +2423,8 @@ export async function sendUtsavStatusChangeWhatsApp(booking, previousStatus, opt
             parameters = [bookerName, utsavName, packageName, "admin cancelled", attendeeName];
           }
         }
-      } else if (prevStatusNormalized === "cancelled") {
-        if (newStatus === "admin cancelled" && creditsRefunded > 0) {
+      } else if (prevStatusNormalized === STATUS_CANCELLED) {
+        if (newStatus === STATUS_ADMIN_CANCELLED && creditsRefunded > 0) {
           templateName = "bk_usv_gu_b_canc2adcanc_wcre";
           parameters = [bookerName, utsavName, packageName, "admin cancelled", creditsStr, attendeeName];
         }

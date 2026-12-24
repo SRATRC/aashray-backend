@@ -25,7 +25,13 @@ describe('PUT /api/v1/admin/stay/toggle_rc_block_mode/:id', () => {
 
   afterEach(async () => {
     await BlockDates.destroy({
-      where: { comments: ['test manual block', 'test utsav auto block'] }
+      where: {
+        comments: [
+          'test manual block',
+          'test utsav auto block',
+          'Test Utsav Toggle auto-block'
+        ]
+      }
     });
     await UtsavDb.destroy({
       where: { name: 'Test Utsav Toggle' }
@@ -201,8 +207,11 @@ describe('POST /api/v1/admin/stay/block_rc input validation', () => {
         allow_waitlist: false
       });
 
-    expect(res.status).toBe(201);
-    expect(res.body.data.allow_waitlist).toBe(false);
+    expect(res.status).toBe(200);
+    const block = await BlockDates.findOne({
+      where: { comments: 'test validation block' }
+    });
+    expect(block.allow_waitlist).toBe(false);
   });
 
   it('defaults to allow_waitlist: true when omitted', async () => {
@@ -215,8 +224,11 @@ describe('POST /api/v1/admin/stay/block_rc input validation', () => {
         comments: 'test validation block'
       });
 
-    expect(res.status).toBe(201);
-    expect(res.body.data.allow_waitlist).toBe(true);
+    expect(res.status).toBe(200);
+    const block = await BlockDates.findOne({
+      where: { comments: 'test validation block' }
+    });
+    expect(block.allow_waitlist).toBe(true);
   });
 
   it('rejects non-boolean allow_waitlist with 400', async () => {

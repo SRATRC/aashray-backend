@@ -55,12 +55,4 @@ const UtsavFeedbackAnswer = sequelize.define(
     }
 );
 
-UtsavFeedbackAnswer.associate = (models) => {
-    UtsavFeedbackAnswer.belongsTo(models.UtsavFeedback, {
-        foreignKey: 'feedback_id',
-        targetKey: 'id',
-        as: 'feedback'
-    });
-};
-
 export default UtsavFeedbackAnswer;

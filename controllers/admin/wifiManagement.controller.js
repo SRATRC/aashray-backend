@@ -13,7 +13,11 @@ import {
   STATUS_DELETED,
   STATUS_RESET,
   STATUS_ACTIVE,
-  STATUS_DEACTIVATED
+  STATUS_DEACTIVATED,
+  STATUS_GUEST,
+  STATUS_MUMUKSHU,
+  STATUS_RESIDENT,
+  STATUS_SEVA_KUTIR
 } from '../../config/constants.js';
 import ApiError from '../../utils/ApiError.js';
 import { sendWifiRequestWhatsApp } from '../../helpers/whatsapp.helper.js';
@@ -481,7 +485,7 @@ export const uploadPerWiFiCodes = async (req, res) => {
       }
 
       // If status is approved, code is required
-      if (r.status === 'approved' && !r.code) {
+      if (r.status === STATUS_APPROVED && !r.code) {
         errors.push({ row: r.rowNumber, error: `WiFi code is required for 'approved' status.` });
         hasRowError = true;
       }
@@ -817,7 +821,7 @@ export const insertPerWiFiCodesFromExcel = async (req, res) => {
       }
 
       // Approved status constraints
-      if (r.status === 'approved' && !r.code) {
+      if (r.status === STATUS_APPROVED && !r.code) {
         errors.push({ row: r.rowNumber, error: `WiFi code is required for 'approved' status.` });
         hasRowError = true;
       }
@@ -1170,9 +1174,9 @@ export const exportPortalWifiCodes = async (req, res) => {
     const getGroupFromResStatus = (resStatus) => {
       if (!resStatus) return 'NonPRpermanentCode';
       const status = resStatus.toUpperCase().trim();
-      if (status === 'PR') return 'Residents';
-      if (status === 'SEVA KUTIR') return '1Yr1DeviceUnlimitedData';
-      if (status === 'MUMUKSHU' || status === 'GUEST') return 'NonPRpermanentCode';
+      if (status === STATUS_RESIDENT) return 'Residents';
+      if (status === STATUS_SEVA_KUTIR) return '1Yr1DeviceUnlimitedData';
+      if (status === STATUS_MUMUKSHU || status === STATUS_GUEST) return 'NonPRpermanentCode';
       return 'NonPRpermanentCode';
     };
 

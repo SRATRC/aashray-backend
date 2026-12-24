@@ -1,6 +1,13 @@
 import request from 'supertest';
 import { app, sequelize } from '../../../app.js';
-import { CardDb, RoomBooking, UtsavDb } from '../../../models/associations.js';
+import {
+  CardDb,
+  FlatBooking,
+  RoomBooking,
+  UtsavBooking,
+  UtsavDb,
+  UtsavPackagesDb
+} from '../../../models/associations.js';
 import {
   ROOM_STATUS_PENDING_CHECKIN,
   STATUS_PAYMENT_PENDING,
@@ -31,6 +38,12 @@ describe('Mumukshu Booking Controller', () => {
       beforeAll(async () => {
         await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
         await RoomBooking.truncate();
+        // A flat on the same nights blocks a room booking, so clear other suites' flats.
+        await FlatBooking.truncate();
+        // Truncating restarts the Utsav ids, so bookings and packages must go too.
+        // Otherwise old ones attach to new Utsavs and block their cleanup.
+        await UtsavBooking.truncate();
+        await UtsavPackagesDb.truncate();
         await UtsavDb.truncate();
         await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
       });

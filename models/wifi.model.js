@@ -30,11 +30,7 @@ const WifiPwd = sequelize.define(
     },
     roombookingid: {
       type: DataTypes.STRING,
-      allowNull: true,
-      references: {
-        model: 'room_booking',
-        key: 'bookingid'
-      }
+      allowNull: true
     },
     status: {
       type: DataTypes.ENUM,
