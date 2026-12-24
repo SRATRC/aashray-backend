@@ -12,10 +12,13 @@ import pino from 'pino';
 import database from './config/database.js';
 import { WaGroupJob, UtsavDb, ShibirDb } from './models/associations.js';
 import { useDatabaseAuthState } from './helpers/waDbAuth.helper.js';
+import { hideWhatsAppKeys } from './helpers/hideWhatsAppKeys.helper.js';
 import qrcodeTerminal from 'qrcode-terminal';
 import { Op } from 'sequelize';
 import moment from 'moment-timezone';
 import cron from 'node-cron';
+
+hideWhatsAppKeys();
 
 const STATUS_FILE = path.join(process.cwd(), 'whatsapp_status.json');
 const RESET_FLAG_FILE = path.join(process.cwd(), 'whatsapp_reset.flag');
