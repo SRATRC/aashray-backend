@@ -347,6 +347,18 @@ const baseGender = (gender) =>
 const wantsGroundFloor = (floorPref, isSenior) =>
   Boolean(isSenior) || ['SC', 'ground', '1st'].includes(floorPref) || floorPref === true;
 
+const isGroundFloorRoom = (roomno) => {
+  const number = parseInt(roomno, 10);
+  return (number >= 1 && number <= 18) || (number >= 37 && number <= 48);
+};
+
+// Bookings carry the ground-floor mark as an SC prefix on gender; the member app shows it.
+// No room yet: the request. Room given: only if that room is on the ground floor.
+const bookingGender = (gender, wantsGround, roomno = null) =>
+  wantsGround && ['M', 'F'].includes(gender) && (!roomno || isGroundFloorRoom(roomno))
+    ? `SC${gender}`
+    : gender;
+
 export const resolveSearchGenders = (gender, isSenior = false) => {
   const base = baseGender(gender);
   if (isSenior) {
@@ -669,7 +681,7 @@ export async function createRoomBooking(
         checkout,
         nights,
         roomtype,
-        gender,
+        bookingGender(gender, wantsGround),
         bookedBy,
         user.cardno,
         t,
@@ -708,7 +720,7 @@ export async function createRoomBooking(
     nights,
     roomno.roomno,
     roomtype,
-    gender,
+    bookingGender(gender, wantsGround, roomno.roomno),
     bookedBy,
     user,
     cashAllowed,
@@ -1089,7 +1101,7 @@ export async function checkRoomAvailabilityForMumukshus(
           range,
           nights,
           roomType,
-          gender,
+          gender: bookingGender(gender, wantsGround, assignedRoom),
           ...(assignedRoom && { roomno: assignedRoom })
         });
       }
