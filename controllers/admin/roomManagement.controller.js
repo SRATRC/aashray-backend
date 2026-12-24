@@ -2965,7 +2965,11 @@ export const bulkRoomBooking = async (req, res) => {
   if (!checkin_date || !checkout_date) {
     throw new ApiError(400, 'Check-in and Check-out dates are required');
   }
-  if (checkin_date >= checkout_date) {
+  if (
+    !moment(checkin_date, 'YYYY-MM-DD', true).isValid() ||
+    !moment(checkout_date, 'YYYY-MM-DD', true).isValid() ||
+    checkin_date >= checkout_date
+  ) {
     throw new ApiError(400, ERR_INVALID_DATE);
   }
   if (!bookings || !Array.isArray(bookings) || bookings.length === 0) {
@@ -2994,7 +2998,7 @@ export const bulkRoomBooking = async (req, res) => {
   const excludeRooms = [];
   const results = [];
 
-  const priorityList = await getPriorityOrderForMonth(checkin_date);
+  const priorityList = await getPriorityOrderForMonth(checkin_date, t);
 
   const cardsByNo = new Map();
   for (const cardno of [...submittedCardnos].sort()) {
@@ -3064,7 +3068,11 @@ export const bulkRoomBooking = async (req, res) => {
       name: card.issuedto,
       roomno,
       status: isWaiting ? STATUS_WAITING : 'booked',
-      payment: isWaiting ? null : 'pay at centre'
+      payment: isWaiting
+        ? null
+        : bookingResult.discountedAmount === 0
+          ? 'paid with credits'
+          : 'pay at centre'
     };
     if (cap && cap.exceeds) {
       row.warning = { message: MSG_ROLLING_WINDOW_ADMIN_WARNING, windowNights: cap.windowNights };
@@ -3088,6 +3096,12 @@ export const bulkRoomBooking = async (req, res) => {
         isWaiting ? BOOKING_STATUS_PENDING : STATUS_CONFIRMED,
         'unifiedBookingEmail',
         false
+      ).catch((err) =>
+        req.log.error('bulk_room_booking_email_failed', {
+          cardno: card.cardno,
+          bookingId,
+          error: err.message
+        })
       );
     }
     sendDualUserNotifications({

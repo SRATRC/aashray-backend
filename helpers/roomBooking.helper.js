@@ -280,7 +280,7 @@ async function bookAvailableRoom(
   return { t, discountedAmount, bookingId, bookedRoomNo: roomno };
 }
 
-export async function getPriorityOrderForMonth(checkinDate) {
+export async function getPriorityOrderForMonth(checkinDate, transaction = null) {
   const defaultList = [...ROOM_ZONES];
   try {
     const parsed = checkinDate
@@ -289,10 +289,10 @@ export async function getPriorityOrderForMonth(checkinDate) {
     const monthNum = parsed && parsed.isValid() ? parsed.month() + 1 : null;
     let rec = null;
     if (monthNum) {
-      rec = await RoomAllocationPriority.findOne({ where: { month: monthNum }, order: [['id', 'ASC']] });
+      rec = await RoomAllocationPriority.findOne({ where: { month: monthNum }, order: [['id', 'ASC']], transaction });
     }
     if (!rec) {
-      rec = await RoomAllocationPriority.findOne({ where: { month: null }, order: [['id', 'ASC']] });
+      rec = await RoomAllocationPriority.findOne({ where: { month: null }, order: [['id', 'ASC']], transaction });
     }
     if (!rec || !rec.priority_order) {
       return defaultList;
@@ -400,7 +400,7 @@ export async function findRoom(
   priorityList = null,
   isSenior = null
 ) {
-  const priority = priorityList || (await getPriorityOrderForMonth(checkin));
+  const priority = priorityList || (await getPriorityOrderForMonth(checkin, t));
 
   const senior = isSenior !== null && isSenior !== undefined
     ? Boolean(isSenior)
@@ -508,6 +508,21 @@ async function lockRoomIfFree(roomno, checkin, checkout, t) {
     lock: t.LOCK.UPDATE
   });
   if (!room) return null;
+  const block = await RoomBlock.findOne({
+    attributes: ['id'],
+    where: {
+      roomno,
+      status: ROOM_BLOCK_ACTIVE,
+      start_date: { [Sequelize.Op.lt]: checkout },
+      [Sequelize.Op.or]: [
+        { end_date: null },
+        { end_date: { [Sequelize.Op.gte]: checkin } }
+      ]
+    },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (block) return null;
   const clash = await findClashingRoomBooking(roomno, checkin, checkout, t);
   return clash ? null : room;
 }
@@ -1094,7 +1109,7 @@ export async function checkRoomAvailabilityForMumukshus(
           // when booking around utsav, 2 or more nights are confirmed
           // but 1 night is waitlisted.
           if (!priorityByCheckin.has(range.start)) {
-            priorityByCheckin.set(range.start, await getPriorityOrderForMonth(range.start));
+            priorityByCheckin.set(range.start, await getPriorityOrderForMonth(range.start, t));
           }
           const roomno = await findRoom(
             range.start,
