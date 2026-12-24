@@ -73,9 +73,12 @@ import getDates from '../../utils/getDates.js';
 import ApiError from '../../utils/ApiError.js';
 import XLSX from 'xlsx';
 import {
+  fetchUtsavBlockedBeds,
   initializeEventRooms,
+  isBlockedBed,
   preprocessGuests,
-  runSmartAllocation
+  runSmartAllocation,
+  withoutBlockedBeds
 } from '../../helpers/roomAllocationEngine.js';
 import { sendUtsavStatusChangeWhatsApp, sendUnifiedWhatsApp } from '../../helpers/whatsapp.helper.js';
 import { issueFoodPlate } from '../../helpers/foodBooking.helper.js';
@@ -2462,6 +2465,25 @@ export const applyRoomAllocations = async (req, res) => {
     throw new ApiError(400, 'allocations array is required');
   }
 
+  const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
+  const toBlocked = allocations.filter((item) => isBlockedBed(blockedBeds, normalizeRoomLabel(item.roomno)));
+  if (toBlocked.length > 0) {
+    // A guest already holding the bed before it was blocked can be saved again unchanged.
+    const holders = await UtsavBooking.findAll({
+      where: { utsavid, roomno: { [Sequelize.Op.ne]: null } },
+      attributes: ['bookingid', 'cardno', 'roomno'],
+      raw: true
+    });
+    const refused = toBlocked.filter((item) => !holders.some((b) =>
+      (item.bookingid ? b.bookingid === item.bookingid : b.cardno === String(item.cardno).trim()) &&
+      normalizeRoomLabel(b.roomno) === normalizeRoomLabel(item.roomno)
+    ));
+    if (refused.length > 0) {
+      const names = [...new Set(refused.map((item) => normalizeRoomLabel(item.roomno)))].join(', ');
+      throw new ApiError(409, `Blocked during this Utsav: ${names}. Nothing was saved. Pick other beds or remove the block.`);
+    }
+  }
+
   let updatedCount = 0;
   const defaultAdmin = req.user?.username || (req.user?.cardno ? String(req.user.cardno) : 'SYSTEM-ROOM-ALLOCATION');
 
@@ -2526,10 +2548,11 @@ export const getRoomInventory = async (req, res) => {
     }
   });
 
+  const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
   const enrichedRooms = rooms.map(r => {
     const meta = roomMetaMap.get(r.room_group) || {};
     return {
-      ...r,
+      ...withoutBlockedBeds(r, blockedBeds),
       default_gender: meta.default_gender || 'Any',
       roomtype: meta.roomtype || ''
     };
@@ -2577,11 +2600,12 @@ export const initRoomInventory = async (req, res) => {
     const totalReg = maleCount + femaleCount;
 
     // 2. Fetch all active RC rooms for this utsav
-    const rcRooms = await UtsavRoomConfig.findAll({
+    const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
+    const rcRooms = (await UtsavRoomConfig.findAll({
       where: { utsavid, is_inside_rc: 1, is_blocked: 0, avail_capacity: { [Sequelize.Op.gt]: 0 } },
       order: [['floor', 'ASC'], ['alloc_rank', 'ASC'], ['room_group', 'ASC']],
       raw: true
-    });
+    })).filter(r => withoutBlockedBeds(r, blockedBeds).avail_capacity > 0);
 
     if (totalReg > 0 && rcRooms.length > 0) {
       // 3. Check pre-occupancy from pre-event room bookings and already-occupied rooms (gender_staying)
@@ -3440,6 +3464,9 @@ export const reallotBed = async (req, res) => {
   const cleanRoom = String(roomno).trim();
   const nowStr = new Date().toLocaleString();
   const updatedBy = req.user?.username || 'admin';
+  if (isBlockedBed(await fetchUtsavBlockedBeds(utsavid), cleanRoom)) {
+    throw new ApiError(409, `${cleanRoom} is blocked during this Utsav`);
+  }
 
   const t = await database.transaction();
 
@@ -3630,6 +3657,7 @@ export const getAllottedBedsReport = async (req, res) => {
 
   const occupiedBedSet = new Set(allottedBeds.map(b => b.roomno.toLowerCase().trim()));
   const vacantBeds = [];
+  const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
 
   for (const rc of rcRoomConfigs) {
     const totalBeds = rc.base_capacity + (rc.addl_capacity || 0);
@@ -3642,7 +3670,7 @@ export const getAllottedBedsReport = async (req, res) => {
     const roomGender = rc.gender_override || rc.default_gender || 'M';
 
     for (const label of bedLabels) {
-      if (!occupiedBedSet.has(label.toLowerCase().trim())) {
+      if (!occupiedBedSet.has(label.toLowerCase().trim()) && !isBlockedBed(blockedBeds, label)) {
         vacantBeds.push({
           roomno: label,
           room_group: rc.room_group,
@@ -3693,6 +3721,9 @@ export const swapBeds = async (req, res) => {
   }
 
   const updatedBy = req.user?.username || 'admin';
+  if (action_type === 'move' && isBlockedBed(await fetchUtsavBlockedBeds(utsavid), target_roomno)) {
+    throw new ApiError(409, `${String(target_roomno).trim()} is blocked during this Utsav`);
+  }
   const t = await database.transaction();
 
   try {
@@ -4701,6 +4732,12 @@ export const changeUtsavPackage = async (req, res) => {
   let finalRoomNo = booking.roomno;
   if (newRoomNo !== undefined) {
     finalRoomNo = (typeof newRoomNo === 'string' && newRoomNo.trim() !== '') ? newRoomNo.trim() : null;
+    if (
+      normalizeRoomLabel(finalRoomNo) !== normalizeRoomLabel(booking.roomno) &&
+      isBlockedBed(await fetchUtsavBlockedBeds(booking.utsavid), finalRoomNo)
+    ) {
+      throw new ApiError(409, `${finalRoomNo} is blocked during this Utsav`);
+    }
   }
 
   // 4. Audit description update

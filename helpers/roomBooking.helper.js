@@ -352,14 +352,14 @@ export const baseGender = (gender) =>
 const wantsGroundFloor = (floorPref, isSenior) =>
   Boolean(isSenior) || ['SC', 'ground', '1st'].includes(floorPref) || floorPref === true;
 
-export const isGroundFloorRoom = (roomno) => {
+const isGroundFloorRoom = (roomno) => {
   const number = parseInt(roomno, 10);
   return (number >= 1 && number <= 18) || (number >= 37 && number <= 48);
 };
 
 // Bookings carry the ground-floor mark as an SC prefix on gender; the member app shows it.
 // No room yet: the request. Room given: only if that room is on the ground floor.
-const bookingGender = (gender, wantsGround, roomno = null) =>
+export const bookingGender = (gender, wantsGround, roomno = null) =>
   wantsGround && ['M', 'F'].includes(gender) && (!roomno || isGroundFloorRoom(roomno))
     ? `SC${gender}`
     : gender;
@@ -372,7 +372,7 @@ export const resolveSearchGenders = (gender, isSenior = false) => {
   return [base];
 };
 
-export async function fetchBlockedRoomnos(checkin, checkout, transaction = null) {
+export async function fetchBlockedRoomnos(checkin, checkout, transaction = null, datedOnly = false) {
   const queryCheckout = exclusiveCheckout(checkin, checkout);
   const blocks = await RoomBlock.findAll({
     attributes: ['roomno'],
@@ -380,7 +380,7 @@ export async function fetchBlockedRoomnos(checkin, checkout, transaction = null)
       status: ROOM_BLOCK_ACTIVE,
       start_date: { [Sequelize.Op.lt]: queryCheckout },
       [Sequelize.Op.or]: [
-        { end_date: null },
+        ...(datedOnly ? [] : [{ end_date: null }]),
         { end_date: { [Sequelize.Op.gte]: checkin } }
       ]
     },
