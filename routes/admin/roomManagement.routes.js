@@ -7,11 +7,18 @@ import {
   roomBooking,
   flatBooking,
   fetchRoomBookingsByCard,
+  bulkRoomBooking,
+  getAllocationPriorities,
+  updateAllocationPriority,
+  deleteAllocationPriority,
   fetchKioskBookingsByCard,
   fetchFlatBookingsByCard,
   updateRoomBooking,
   roomList,
   blockRoom,
+  createRoomBlock,
+  cancelRoomBlock,
+  bulkCancelRoomBlocks,
   unblockRoom,
   rcBlockList,
   blockRC,
@@ -37,7 +44,7 @@ import {
 } from '../../controllers/admin/roomManagement.controller.js';
 import { auth, authorizeRoles } from '../../middleware/AdminAuth.js';
 import { ROLE_OFFICE_ADMIN, ROLE_SUPER_ADMIN, ROLE_ROOM_ADMIN, ROLE_HOUSEKEEPING_ADMIN, ROLE_KIOSK_ADMIN } from '../../config/constants.js';
-import CatchAsync from '../../utils/CatchAsync.js';
+import CatchAsync, { catchAsyncRetry } from '../../utils/CatchAsync.js';
 import {
   generateTempCodeForAdmin,
   fetchTempCodesForAdmin
@@ -69,6 +76,12 @@ router.get('/available_rooms/:bookingid', CatchAsync(availableRooms));
 router.get('/available_rooms_for_day', CatchAsync(availableRoomsForDay))
 router.get('/fetch_room_bookings/:cardno', CatchAsync(fetchRoomBookingsByCard));
 
+router.get('/allocation_priority', CatchAsync(getAllocationPriorities));
+router.put('/allocation_priority', CatchAsync(updateAllocationPriority));
+router.delete('/allocation_priority/:month', CatchAsync(deleteAllocationPriority));
+
+router.post('/bulk_book', catchAsyncRetry(bulkRoomBooking));
+
 // flat routes
 router.post('/bookFlat/:mobno', CatchAsync(flatBooking));
 router.put('/flat_cancel/:bookingid', CatchAsync(cancelFlatBooking));
@@ -80,6 +93,11 @@ router.put('/update_flat_booking_status', CatchAsync(updateFlatBookingStatus));
 // room management routes
 router.put('/block_room/:roomno', CatchAsync(blockRoom));
 router.put('/unblock_room/:roomno', CatchAsync(unblockRoom));
+
+router.post('/room_block', CatchAsync(createRoomBlock));
+router.post('/room_block/bulk', CatchAsync(createRoomBlock));
+router.delete('/room_block/:id', CatchAsync(cancelRoomBlock));
+router.post('/room_block/bulk_cancel', CatchAsync(bulkCancelRoomBlocks));
 router.put('/update_room/:roomno', CatchAsync(updateRoom));
 
 // RC management routes

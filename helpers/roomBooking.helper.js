@@ -17,9 +17,17 @@ import {
   ERR_FLAT_ALREADY_BOOKED,
   HOLD_REASON,
   ROLLING_WINDOW_NIGHT_LIMIT,
-  RESEARCH_CENTRE
+  RESEARCH_CENTRE,
+  SENIOR_CITIZEN_MIN_AGE,
+  ROOM_ZONES,
+  ROOM_BLOCK_ACTIVE,
+  ROOM_BLOCKED,
+  ERR_ROOM_NOT_FOUND,
+  ROOM_STATUS_AVAILABLE
 } from '../config/constants.js';
 import {
+  RoomAllocationPriority,
+  RoomBlock,
   RoomBooking,
   RoomDb,
   FlatBooking,
@@ -62,6 +70,57 @@ function requireMumukshuGroup(mumukshuGroup) {
   if (!Array.isArray(mumukshuGroup) || mumukshuGroup.length === 0) {
     throw new ApiError(400, 'mumukshuGroup is required for a room booking');
   }
+}
+
+const exclusiveCheckout = (checkin, checkout) =>
+  checkin === checkout
+    ? moment(checkin, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY']).add(1, 'day').format('YYYY-MM-DD')
+    : checkout;
+
+export async function getOverlappingRoomBookings(checkin, checkout, cardnos, transaction = null) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
+
+  const result = await RoomBooking.findAll({
+    attributes: ['cardno', 'checkin', 'checkout', 'nights', 'status'],
+    where: {
+      [Sequelize.Op.or]: [
+        {
+          [Sequelize.Op.and]: [
+            { checkin: { [Sequelize.Op.gte]: checkin } },
+            { checkin: { [Sequelize.Op.lt]: queryCheckout } }
+          ]
+        },
+        {
+          [Sequelize.Op.and]: [
+            { checkout: { [Sequelize.Op.gt]: checkin } },
+            { checkout: { [Sequelize.Op.lte]: queryCheckout } }
+          ]
+        },
+        {
+          [Sequelize.Op.and]: [
+            { checkin: { [Sequelize.Op.lte]: checkin } },
+            { checkout: { [Sequelize.Op.gte]: queryCheckout } }
+          ]
+        }
+      ],
+      cardno: cardnos,
+      status: [
+        STATUS_WAITING,
+        STATUS_PAYMENT_PENDING,
+        ROOM_STATUS_CHECKEDIN,
+        ROOM_STATUS_PENDING_CHECKIN
+      ]
+    },
+    transaction
+  });
+
+  const byCard = {};
+  for (const booking of result) {
+    const key = String(booking.cardno);
+    if (!byCard[key]) byCard[key] = [];
+    byCard[key].push(booking);
+  }
+  return byCard;
 }
 
 export async function checkRoomAlreadyBooked(checkin, checkout, ...cardnos) {
@@ -221,109 +280,301 @@ async function bookAvailableRoom(
   return { t, discountedAmount, bookingId, bookedRoomNo: roomno };
 }
 
+export async function getPriorityOrderForMonth(checkinDate, transaction = null) {
+  const defaultList = [...ROOM_ZONES];
+  try {
+    const parsed = checkinDate
+      ? moment(checkinDate, ['YYYY-MM-DD', 'DD-MM-YYYY', 'YYYY/MM/DD', 'DD/MM/YYYY'])
+      : null;
+    const monthNum = parsed && parsed.isValid() ? parsed.month() + 1 : null;
+    let rec = null;
+    if (monthNum) {
+      rec = await RoomAllocationPriority.findOne({ where: { month: monthNum }, order: [['id', 'ASC']], transaction });
+    }
+    if (!rec) {
+      rec = await RoomAllocationPriority.findOne({ where: { month: null }, order: [['id', 'ASC']], transaction });
+    }
+    if (!rec || !rec.priority_order) {
+      return defaultList;
+    }
+    const list = rec.priority_order.split(',').map((s) => s.trim()).filter(Boolean);
+    return list.length > 0 ? list : defaultList;
+  } catch (err) {
+    logger.error('get_priority_order_failed', { checkinDate, error: err.message });
+    return defaultList;
+  }
+}
+
+export function buildPriorityOrderClause(priorityList, isGroundPref = false) {
+  let orderedList = [...priorityList];
+
+  if (isGroundPref) {
+    const firstFloor = priorityList.filter((item) => item.endsWith('_1st'));
+    const secondFloor = priorityList.filter((item) => item.endsWith('_2nd'));
+    orderedList = [...firstFloor, ...secondFloor];
+  }
+
+  const rank = Object.fromEntries(
+    ROOM_ZONES.map((zone) => [zone, orderedList.includes(zone) ? orderedList.indexOf(zone) + 1 : 99])
+  );
+
+  const ROOMNO_SHAPE = "roomno REGEXP '^[0-9]+[A-Za-z]$'";
+  return [
+    Sequelize.literal(`
+      CASE
+        WHEN NOT (${ROOMNO_SHAPE}) THEN 99
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 1 AND 18 THEN ${rank.OAG_1st}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 19 AND 36 THEN ${rank.OAG_2nd}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 37 AND 48 THEN ${rank.NAG_1st}
+        WHEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) BETWEEN 49 AND 60 THEN ${rank.NAG_2nd}
+        ELSE 99
+      END ASC
+    `),
+    Sequelize.literal(`CASE WHEN ${ROOMNO_SHAPE} THEN CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED) ELSE 999999 END ASC`),
+    Sequelize.literal('SUBSTRING(roomno, LENGTH(roomno)) ASC')
+  ];
+}
+
+export function isSeniorCitizen(dob, referenceDate = null) {
+  if (dob) {
+    const parsed = moment(dob);
+    if (parsed.isValid()) {
+      const ref = referenceDate ? moment(referenceDate) : moment();
+      return (ref.isValid() ? ref : moment()).diff(parsed, 'years') >= SENIOR_CITIZEN_MIN_AGE;
+    }
+  }
+  return false;
+}
+
+export const baseGender = (gender) =>
+  gender.endsWith('M') ? 'M' : gender.endsWith('F') ? 'F' : gender;
+
+const wantsGroundFloor = (floorPref, isSenior) =>
+  Boolean(isSenior) || ['SC', 'ground', '1st'].includes(floorPref) || floorPref === true;
+
+export const isGroundFloorRoom = (roomno) => {
+  const number = parseInt(roomno, 10);
+  return (number >= 1 && number <= 18) || (number >= 37 && number <= 48);
+};
+
+// Bookings carry the ground-floor mark as an SC prefix on gender; the member app shows it.
+// No room yet: the request. Room given: only if that room is on the ground floor.
+const bookingGender = (gender, wantsGround, roomno = null) =>
+  wantsGround && ['M', 'F'].includes(gender) && (!roomno || isGroundFloorRoom(roomno))
+    ? `SC${gender}`
+    : gender;
+
+export const resolveSearchGenders = (gender, isSenior = false) => {
+  const base = baseGender(gender);
+  if (isSenior) {
+    return base === 'M' ? ['SCM', 'M'] : base === 'F' ? ['SCF', 'F'] : [gender];
+  }
+  return [base];
+};
+
+export async function fetchBlockedRoomnos(checkin, checkout, transaction = null) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
+  const blocks = await RoomBlock.findAll({
+    attributes: ['roomno'],
+    where: {
+      status: ROOM_BLOCK_ACTIVE,
+      start_date: { [Sequelize.Op.lt]: queryCheckout },
+      [Sequelize.Op.or]: [
+        { end_date: null },
+        { end_date: { [Sequelize.Op.gte]: checkin } }
+      ]
+    },
+    transaction
+  });
+  return blocks.map((b) => b.roomno);
+}
+
 export async function findRoom(
   checkin,
   checkout,
   room_type,
   gender,
   excludeRooms = [],
-  t = null
+  t = null,
+  floorPref = null,
+  priorityList = null,
+  isSenior = null
 ) {
+  const priority = priorityList || (await getPriorityOrderForMonth(checkin, t));
+
+  const senior = isSenior !== null && isSenior !== undefined
+    ? Boolean(isSenior)
+    : (gender === 'SCM' || gender === 'SCF');
+
+  const isGroundPref = wantsGroundFloor(floorPref, senior);
+  const searchGenders = resolveSearchGenders(gender, senior);
+  const blockedRoomnos = await fetchBlockedRoomnos(checkin, checkout, t);
+  const excluded = [...new Set([...excludeRooms, ...blockedRoomnos])];
+
+  for (const g of searchGenders) {
+    const room = await findRoomOfGender(
+      checkin, checkout, room_type, g, excluded, t, isGroundPref, priority
+    );
+    if (room) return room;
+  }
+  return null;
+}
+
+async function findRoomOfGender(
+  checkin,
+  checkout,
+  room_type,
+  roomGender,
+  excludeRooms,
+  t,
+  isGroundPref,
+  priorityList
+) {
+  const queryCheckout = exclusiveCheckout(checkin, checkout);
+
+  const orderClause = buildPriorityOrderClause(priorityList, isGroundPref);
+
   const whereConditions = {
     roomstatus: STATUS_AVAILABLE,
     roomtype: room_type,
-    gender: gender,
+    gender: roomGender,
     [Sequelize.Op.and]: [
       { roomno: { [Sequelize.Op.notLike]: 'NA%' } },
       { roomno: { [Sequelize.Op.notLike]: 'WL%' } },
       {
         roomno: {
-          [Sequelize.Op.notIn]: Sequelize.literal(`(
-            SELECT roomno 
-            FROM room_booking 
-            WHERE (checkout > :reqCheckin AND checkin < :reqCheckout)
-          AND status NOT IN (:excludeStatus1, :excludeStatus2)
-          )`)
+          [Sequelize.Op.notIn]: Sequelize.literal(
+            '(' +
+            'SELECT roomno ' +
+            'FROM room_booking ' +
+            'WHERE (checkout > :reqCheckin AND checkin < :reqCheckout) ' +
+            'AND status NOT IN (:excludeStatus1, :excludeStatus2)' +
+            ')'
+          )
         }
       }
     ]
   };
-
   if (excludeRooms.length > 0) {
     whereConditions[Sequelize.Op.and].push({
       roomno: { [Sequelize.Op.notIn]: excludeRooms }
     });
   }
- 
-  return RoomDb.findOne({
+
+  const query = {
     attributes: ['roomno'],
     where: whereConditions,
-    order: [
-      Sequelize.literal(
-        `CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED)`
-      ),
-      Sequelize.literal(`SUBSTRING(roomno, LENGTH(roomno))`)
-    ],
     replacements: {
-      reqCheckin: checkin,    // Your variable for the requested check-in
-      reqCheckout: checkout,  // Your variable for the requested check-out
-      excludeStatus1: 'cancelled',           // Statuses that mean the room is actually free
-      excludeStatus2: 'admin cancelled'
+      reqCheckin: checkin,
+      reqCheckout: queryCheckout,
+      excludeStatus1: STATUS_CANCELLED,
+      excludeStatus2: STATUS_ADMIN_CANCELLED
+    },
+    order: orderClause
+  };
+
+  if (!t) {
+    return RoomDb.findOne(query);
+  }
+
+  const candidates = await RoomDb.findAll({ ...query, transaction: t });
+  for (const candidate of candidates) {
+    const room = await lockRoomIfFree(candidate.roomno, checkin, queryCheckout, t);
+    if (room) return room;
+  }
+  return null;
+}
+
+function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId = null) {
+  return RoomBooking.findOne({
+    attributes: ['bookingid', 'checkin', 'checkout'],
+    where: {
+      roomno,
+      checkout: { [Sequelize.Op.gt]: checkin },
+      checkin: { [Sequelize.Op.lt]: checkout },
+      status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] },
+      ...(excludeBookingId && { bookingid: { [Sequelize.Op.ne]: excludeBookingId } })
     },
     transaction: t,
-    lock: t ? t.LOCK.UPDATE : undefined,
-    limit: 1
+    lock: t.LOCK.UPDATE
   });
 }
 
-export async function findAllRooms(checkin, checkout, room_type, gender) {
-  const bookings = await RoomBooking.findAll({
+async function lockRoomIfFree(roomno, checkin, checkout, t) {
+  const room = await RoomDb.findOne({
+    attributes: ['roomno'],
+    where: { roomno, roomstatus: ROOM_STATUS_AVAILABLE },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!room) return null;
+  const block = await RoomBlock.findOne({
+    attributes: ['id'],
     where: {
+      roomno,
+      status: ROOM_BLOCK_ACTIVE,
+      start_date: { [Sequelize.Op.lt]: checkout },
       [Sequelize.Op.or]: [
-        {
-          [Sequelize.Op.and]: [
-            { checkin: { [Sequelize.Op.gte]: checkin } },
-            { checkin: { [Sequelize.Op.lt]: checkout } }
-          ]
-        },
-        {
-          [Sequelize.Op.and]: [
-            { checkout: { [Sequelize.Op.gt]: checkin } },
-            { checkout: { [Sequelize.Op.lte]: checkout } }
-          ]
-        },
-        {
-          [Sequelize.Op.and]: [
-            { checkin: { [Sequelize.Op.lte]: checkin } },
-            { checkout: { [Sequelize.Op.gte]: checkout } }
-          ]
-        }
-      ],
-      status: {
-        [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED]
-      }
-    }
-  });
-  const bookedRooms = bookings.map((x) => x.roomno);
-
-  return RoomDb.findAll({
-    where: {
-      roomno: {
-        [Sequelize.Op.notLike]: 'NA%',
-        [Sequelize.Op.notLike]: 'WL%',
-        [Sequelize.Op.notIn]: bookedRooms
-      },
-      roomstatus: STATUS_AVAILABLE,
-      roomtype: room_type,
-      ...(gender && { gender })
+        { end_date: null },
+        { end_date: { [Sequelize.Op.gte]: checkin } }
+      ]
     },
-    order: [
-      Sequelize.literal(
-        `CAST(SUBSTRING(roomno, 1, LENGTH(roomno) - 1) AS UNSIGNED)`
-      ),
-      Sequelize.literal(`SUBSTRING(roomno, LENGTH(roomno))`)
-    ]
+    transaction: t,
+    lock: t.LOCK.UPDATE
   });
+  if (block) return null;
+  const clash = await findClashingRoomBooking(roomno, checkin, checkout, t);
+  return clash ? null : room;
+}
+
+export async function assertRoomAvailableForMove(booking, roomno, t) {
+  if (!roomno) throw new ApiError(400, 'roomno is required');
+  if (roomno === 'NA' || roomno === booking.roomno) return;
+
+  const room = await RoomDb.findOne({
+    where: { roomno },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!room) {
+    throw new ApiError(404, ERR_ROOM_NOT_FOUND);
+  }
+  if (room.roomstatus === ROOM_BLOCKED) {
+    throw new ApiError(409, `Room ${roomno} is blocked`);
+  }
+  const datedBlocks = await fetchBlockedRoomnos(booking.checkin, booking.checkout, t);
+  if (datedBlocks.includes(roomno)) {
+    throw new ApiError(409, `Room ${roomno} is blocked for these dates`);
+  }
+  const roomSex = room.gender.slice(-1);
+  const bookingSex = booking.gender.slice(-1);
+  if (roomSex !== 'M' && roomSex !== 'F') {
+    throw new ApiError(400, `Room ${roomno} cannot be assigned to a booking`);
+  }
+  if (bookingSex !== 'M' && bookingSex !== 'F') {
+    throw new ApiError(400, 'This booking is not a room stay, so it cannot be given a room');
+  }
+  if (roomSex !== bookingSex) {
+    throw new ApiError(400, `Room ${roomno} is for ${roomSex === 'M' ? 'men' : 'women'}`);
+  }
+
+  const clashCheckout =
+    booking.checkin === booking.checkout
+      ? moment(booking.checkin).add(1, 'day').format('YYYY-MM-DD')
+      : booking.checkout;
+  const clash = await findClashingRoomBooking(
+    roomno,
+    booking.checkin,
+    clashCheckout,
+    t,
+    booking.bookingid
+  );
+  if (clash) {
+    throw new ApiError(
+      409,
+      `Room ${roomno} is already booked from ${clash.checkin} to ${clash.checkout}`
+    );
+  }
 }
 
 export async function bookRoomForMumukshus(
@@ -445,11 +696,12 @@ export async function createRoomBooking(
   floor_pref,
   user,
   t,
-  cashAllowed = false,
-  excludeRooms = []
+  { cashAllowed = false, excludeRooms = [], priorityList = null } = {}
 ) {
-  const gender = floor_pref ? floor_pref + user_gender : user_gender;
+  const isSenior = isSeniorCitizen(user?.dob, checkin);
+  const gender = baseGender(user_gender);
   const bookedBy = user.cardno !== cardno ? user.cardno : null;
+  const wantsGround = wantsGroundFloor(floor_pref, isSenior);
 
   // If this is a single-night booking that begins on the Utsav end date
   // OR ends on the Utsav start date,
@@ -470,7 +722,7 @@ export async function createRoomBooking(
         checkout,
         nights,
         roomtype,
-        gender,
+        bookingGender(gender, wantsGround),
         bookedBy,
         user.cardno,
         t,
@@ -485,7 +737,10 @@ export async function createRoomBooking(
     roomtype,
     gender,
     excludeRooms,
-    t
+    t,
+    wantsGround,
+    priorityList,
+    isSenior
   );
 
   if (!roomno) {
@@ -506,7 +761,7 @@ export async function createRoomBooking(
     nights,
     roomno.roomno,
     roomtype,
-    gender,
+    bookingGender(gender, wantsGround, roomno.roomno),
     bookedBy,
     user,
     cashAllowed,
@@ -806,6 +1061,7 @@ export async function checkRoomAvailabilityForMumukshus(
 
   var roomDetails = [];
   const assignedRooms = [];
+  const priorityByCheckin = new Map();
 
   for (const group of mumukshuGroup) {
     const { roomType, floorType } = group;
@@ -813,7 +1069,9 @@ export async function checkRoomAvailabilityForMumukshus(
 
     for (const mumukshu of mumukshus) {
       const card = cardDb.filter((item) => item.cardno == mumukshu)[0];
-      const gender = floorType ? floorType + card.gender : card.gender;
+      const isSenior = isSeniorCitizen(card?.dob, checkin_date);
+      const gender = baseGender(card.gender);
+      const wantsGround = wantsGroundFloor(floorType, isSenior);
 
       const dateRanges = dateRangesByMumukshu[mumukshu];
       for (const range of dateRanges) {
@@ -850,12 +1108,19 @@ export async function checkRoomAvailabilityForMumukshus(
         } else if (nights > minNights) {
           // when booking around utsav, 2 or more nights are confirmed
           // but 1 night is waitlisted.
+          if (!priorityByCheckin.has(range.start)) {
+            priorityByCheckin.set(range.start, await getPriorityOrderForMonth(range.start, t));
+          }
           const roomno = await findRoom(
             range.start,
             range.end,
             roomType,
             gender,
-            assignedRooms
+            assignedRooms,
+            t,
+            wantsGround,
+            priorityByCheckin.get(range.start),
+            isSenior
           );
           if (roomno) {
             status = STATUS_AVAILABLE;
@@ -883,7 +1148,7 @@ export async function checkRoomAvailabilityForMumukshus(
           range,
           nights,
           roomType,
-          gender,
+          gender: bookingGender(gender, wantsGround, assignedRoom),
           ...(assignedRoom && { roomno: assignedRoom })
         });
       }

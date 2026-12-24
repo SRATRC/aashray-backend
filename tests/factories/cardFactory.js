@@ -22,7 +22,7 @@ class CardFactory {
       mobno: faker.number.bigInt({max: 10000000000, min: 1000000000}),
       issuedto: faker.person.fullName(),
       gender: 'M',
-      dob: faker.date.birthdate(),
+      dob: faker.date.birthdate({ mode: 'age', min: 18, max: 59 }),
       email: 'test@example.com',
       idType: 'AADHAR',
       idNo: '123456789012',
