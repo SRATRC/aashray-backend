@@ -136,7 +136,7 @@ export const fetchSummary = async (req, res) => {
     const conditions = [];
 
     normalizedStatuses.forEach((s, i) => {
-      if (s === 'admin cancelled' && adminCommentFilters.length > 0) return;
+      if (s === STATUS_ADMIN_CANCELLED && adminCommentFilters.length > 0) return;
       replacements[`status${i}`] = s;
       conditions.push(`t1.status = :status${i}`);
     });
@@ -280,7 +280,7 @@ export const fetchUpcomingBookings = async (req, res) => {
   const conditions = [];
 
   normalizedStatuses.forEach((s, i) => {
-    if (s === 'admin cancelled' && adminCommentFilters.length > 0) {
+    if (s === STATUS_ADMIN_CANCELLED && adminCommentFilters.length > 0) {
       return;
     }
     replacementMap[`status${i}`] = s;

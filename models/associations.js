@@ -684,26 +684,32 @@ ShibirAttendanceRecord.belongsTo(ShibirBookingDb, {
   as: 'booking'
 });
 
+// A transaction's bookingid can point at a room, flat, meal, travel, Adhyayan or
+// Utsav booking, so these links must not create a foreign key. Production has none.
 RoomBooking.hasMany(Transactions, {
   foreignKey: 'bookingid',
   sourceKey: 'bookingid',
-  as: 'transactions'
+  as: 'transactions',
+  constraints: false
 });
 
 Transactions.belongsTo(RoomBooking, {
   foreignKey: 'bookingid',
-  targetKey: 'bookingid'
+  targetKey: 'bookingid',
+  constraints: false
 });
 
 FlatBooking.hasMany(Transactions, {
   foreignKey: 'bookingid',
   sourceKey: 'bookingid',
-  as: 'transactions'
+  as: 'transactions',
+  constraints: false
 });
 
 Transactions.belongsTo(FlatBooking, {
   foreignKey: 'bookingid',
-  targetKey: 'bookingid'
+  targetKey: 'bookingid',
+  constraints: false
 });
 
 // CustomForm

@@ -156,6 +156,11 @@ describe('room stay inside an event span is blocked for everyone', () => {
     });
   });
 
+  // A room on the same nights blocks a flat booking, so no case may leave one behind.
+  afterEach(async () => {
+    await RoomBooking.destroy({ where: { cardno: [ATTENDEE, OUTSIDER] } });
+  });
+
   afterAll(async () => {
     await FlatBooking.destroy({ where: { cardno: [ATTENDEE, OUTSIDER] } });
     await RoomBooking.destroy({ where: { cardno: [ATTENDEE, OUTSIDER] } });

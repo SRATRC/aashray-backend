@@ -43,6 +43,7 @@ import {
 } from '../helper.js';
 import {
   checkRoomAvailabilityForMumukshus,
+  checkRoomAlreadyBooked,
   bookRoomForMumukshus,
   bookFlatForMumukshus,
   roomCharge
@@ -714,7 +715,7 @@ export const createGuests = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
 
-  const allGuests = await createGuestsHelper(cardno, guests, t);
+  const allGuests = await createGuestsHelper(cardno, guests, t, req.log);
 
   await t.commit();
   req.log.info('create_guests_success', { cardno, createdCount: allGuests?.length });
@@ -845,12 +846,18 @@ async function checkFlatAvailability(data, user) {
   validateDate(checkin_date, checkout_date);
   const guestCardDb = await validateCards(guests);
 
-  // Check if any guest already has a flat booking for these dates
+  // Check if any guest already has a flat or room booking for these dates
   for (const guest of guests) {
     if (await checkFlatAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
         `Flat already booked for ${guest} during selected dates`
+      );
+    }
+    if (await checkRoomAlreadyBooked(checkin_date, checkout_date, guest)) {
+      throw new ApiError(
+        400,
+        `Room already booked for ${guest} during selected dates`
       );
     }
   }
