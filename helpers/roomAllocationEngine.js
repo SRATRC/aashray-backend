@@ -254,8 +254,12 @@ export function preprocessGuests(participants, config) {
       let fastTrackTag = '';
       let fastTrackReason = '';
 
+      // A usual room that is blocked is skipped, so the later rules still apply (a bed staff gave them is kept).
+      const hostRoom = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+      const prePostRoom = prePostRoomMap.get(cardnoClean)?.roomno;
+
       // 1. Flat / Room Owner in flatdb
-      if (flatOwnerMap.has(cardnoClean)) {
+      if (flatOwnerMap.has(cardnoClean) && !isBlockedBed(blockedBeds, flatOwnerMap.get(cardnoClean))) {
         const fno = flatOwnerMap.get(cardnoClean);
         const fNum = parseInt(fno, 10);
         const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
@@ -266,8 +270,8 @@ export function preprocessGuests(participants, config) {
         fastTrackReason = `${isRcRoom ? 'Room' : 'Flat'} Owner (${prefix}${fno})`;
       }
       // 2. Flat / Room Host Form Guest (co-owner or verified guest from form)
-      else if (formGuestMap.has(cardnoClean) || formGuestMap.has(mobClean)) {
-        const fno = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+      else if (hostRoom && !isBlockedBed(blockedBeds, hostRoom)) {
+        const fno = hostRoom;
         const fNum = parseInt(fno, 10);
         const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
         const prefix = isRcRoom ? 'Room ' : 'Flat ';
@@ -277,7 +281,7 @@ export function preprocessGuests(participants, config) {
         fastTrackReason = `Host Form (${prefix}${fno})`;
       }
       // 3. Pre/Post event room booking
-      else if (prePostRoomMap.has(cardnoClean) && prePostRoomMap.get(cardnoClean).roomno && prePostRoomMap.get(cardnoClean).roomno !== 'NA' && prePostRoomMap.get(cardnoClean).roomno !== '-') {
+      else if (prePostRoom && prePostRoom !== 'NA' && prePostRoom !== '-' && !isBlockedBed(blockedBeds, prePostRoom)) {
         const prePost = prePostRoomMap.get(cardnoClean);
         isFastTracked = true;
         fastTrackRoom = prePost.roomno;
@@ -297,13 +301,6 @@ export function preprocessGuests(participants, config) {
         fastTrackRoom = currentRoom;
         fastTrackTag = 'Manual';
         fastTrackReason = `Manually assigned by admin (${p.updatedBy})`;
-      }
-
-      if (isFastTracked && isBlockedBed(blockedBeds, fastTrackRoom)) {
-        isFastTracked = false;
-        fastTrackRoom = '';
-        fastTrackTag = '';
-        fastTrackReason = '';
       }
 
       // Data quality flag (only for regular unassigned guests)
