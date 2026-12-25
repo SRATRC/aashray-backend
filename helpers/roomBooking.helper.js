@@ -1011,8 +1011,8 @@ const shortReason = (message) => {
   return message;
 };
 
-// Preview for a group: when only some people cannot be booked, says who and why,
-// instead of refusing everyone. `check` is the same check that the booking uses.
+// Preview for a group: when someone cannot be booked, says who and why,
+// instead of one error for everyone. `check` is the same check that the booking uses.
 export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
   try {
     return await check(groups);
@@ -1037,9 +1037,9 @@ export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
       }
       if (free.length) bookable.push({ ...group, mumukshus: free });
     }
-    if (!bookable.length || !refused.length) throw error;
+    if (!refused.length) throw error;
     return [
-      ...(await check(bookable)),
+      ...(bookable.length ? await check(bookable) : []),
       ...refused.map((r) => ({
         ...r,
         status: STATUS_NOT_AVAILABLE,
