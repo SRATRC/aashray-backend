@@ -8,6 +8,7 @@ import RoomAllocationPriority from './room_allocation_priority.model.js';
 import RoomBooking from './room_booking.model.js';
 import RoomDb from './roomdb.model.js';
 import RoomBlock from './room_block.model.js';
+import RoomBookingExemption from './room_booking_exemption.model.js';
 import ShibirDb from './shibir_db.model.js';
 import ShibirBookingDb from './shibir_booking_db.model.js';
 import Departments from './departments.model.js';
@@ -263,6 +264,7 @@ RoomDb.hasMany(RoomBlock, {
   onUpdate: 'CASCADE'
 });
 RoomBlock.belongsTo(RoomDb, { foreignKey: 'roomno', targetKey: 'roomno' });
+RoomBookingExemption.belongsTo(CardDb, { foreignKey: 'cardno', targetKey: 'cardno' });
 RoomBooking.belongsTo(CardDb, {
   foreignKey: 'cardno',
   targetKey: 'cardno'
@@ -778,6 +780,7 @@ export {
   RoomBooking,
   RoomDb,
   RoomBlock,
+  RoomBookingExemption,
   FlatDb,
   FlatBooking,
   TravelDb,

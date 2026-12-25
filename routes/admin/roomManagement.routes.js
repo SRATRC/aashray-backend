@@ -44,6 +44,12 @@ import {
 } from '../../controllers/admin/roomManagement.controller.js';
 import { auth, authorizeRoles } from '../../middleware/AdminAuth.js';
 import { ROLE_OFFICE_ADMIN, ROLE_SUPER_ADMIN, ROLE_ROOM_ADMIN, ROLE_HOUSEKEEPING_ADMIN, ROLE_KIOSK_ADMIN } from '../../config/constants.js';
+import {
+  fetchExemptions,
+  createExemption,
+  updateExemption,
+  deleteExemption
+} from '../../controllers/admin/stayExemption.controller.js';
 import CatchAsync, { catchAsyncRetry } from '../../utils/CatchAsync.js';
 import {
   generateTempCodeForAdmin,
@@ -80,6 +86,10 @@ router.get('/allocation_priority', CatchAsync(getAllocationPriorities));
 router.put('/allocation_priority', CatchAsync(updateAllocationPriority));
 router.delete('/allocation_priority/:month', CatchAsync(deleteAllocationPriority));
 
+router.get('/exemptions', CatchAsync(fetchExemptions));
+router.post('/exemptions', CatchAsync(createExemption));
+router.put('/exemptions/:id', CatchAsync(updateExemption));
+router.delete('/exemptions/:id', CatchAsync(deleteExemption));
 router.post('/bulk_book', catchAsyncRetry(bulkRoomBooking));
 
 // flat routes

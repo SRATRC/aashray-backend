@@ -64,6 +64,7 @@ import {
   bookDayVisit,
   checkRoomAlreadyBooked,
   createFlatBooking,
+  isMumukshuFlatOwner,
   createRoomBooking,
   fetchBlockedRoomnos,
   roomCharge,
@@ -2040,6 +2041,9 @@ export const updateBookingStatus = async (req, res) => {
 
   req.log.info('update_room_booking_status_start', { bookingid, status });
 
+  const t = await database.transaction();
+  req.transaction = t;
+
   const booking = await RoomBooking.findOne({
     include: [
       {
@@ -2047,15 +2051,14 @@ export const updateBookingStatus = async (req, res) => {
         attributes: ['issuedto', 'token']
       }
     ],
-    where: { bookingid }
+    where: { bookingid },
+    transaction: t,
+    lock: { level: t.LOCK.UPDATE, of: RoomBooking }
   });
   if (!booking) {
     req.log.warn('update_room_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
-
-  const t = await database.transaction();
-  req.transaction = t;
 
   const originalStatus = booking.status;
   let newStatus = originalStatus;
@@ -2411,6 +2414,9 @@ export const updateFlatBookingStatus = async (req, res) => {
 
   req.log.info('update_flat_booking_status_start', { bookingid, status });
 
+  const t = await database.transaction();
+  req.transaction = t;
+
   const booking = await FlatBooking.findOne({
     include: [
       {
@@ -2418,15 +2424,14 @@ export const updateFlatBookingStatus = async (req, res) => {
         attributes: ['issuedto', 'token']
       }
     ],
-    where: { bookingid }
+    where: { bookingid },
+    transaction: t,
+    lock: { level: t.LOCK.UPDATE, of: FlatBooking }
   });
   if (!booking) {
     req.log.warn('update_flat_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
-
-  const t = await database.transaction();
-  req.transaction = t;
 
   const originalStatus = booking.status;
   let newStatus = originalStatus;
@@ -2462,7 +2467,8 @@ export const updateFlatBookingStatus = async (req, res) => {
       });
 
       const rate = NAC_ROOM_PRICE; // a flat night costs the Non-AC room rate
-      const baseAmount = rate * booking.nights;
+      const ownFlat = await isMumukshuFlatOwner(booking.cardno, booking.flatno);
+      const baseAmount = ownFlat ? 0 : rate * booking.nights;
 
       let discount = 0;
       let finalAmount = baseAmount;

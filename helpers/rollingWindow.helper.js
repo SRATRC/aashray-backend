@@ -1,5 +1,5 @@
 import Sequelize from 'sequelize';
-import { RoomBooking, FlatBooking, CardDb } from '../models/associations.js';
+import { RoomBooking, FlatBooking, CardDb, RoomBookingExemption } from '../models/associations.js';
 import {
   STATUS_CANCELLED,
   STATUS_ADMIN_CANCELLED,
@@ -70,14 +70,30 @@ export async function checkRollingWindowLimit({ card, ranges, t = null }) {
   return byCard.get(card.cardno);
 }
 
+// Drops the people staff allow to stay longer. An exemption for set dates counts only
+// when exemptions together cover every requested night.
+async function removeExemptCards(nightsByCard, t) {
+  const rows = await RoomBookingExemption.findAll({
+    where: { cardno: { [Sequelize.Op.in]: [...nightsByCard.keys()] } },
+    transaction: t
+  });
+  for (const [cardno, nights] of nightsByCard) {
+    const own = rows.filter((r) => r.cardno === cardno);
+    const covered = nights.every((ms) =>
+      own.some((r) => r.is_permanent || (r.valid_from <= toISO(ms) && toISO(ms) <= r.valid_to))
+    );
+    if (covered) nightsByCard.delete(cardno);
+  }
+}
+
 // Rolling-window cap check for one or many occupants (used by group bookings and,
 // via the wrapper above, single bookings). READS are constant — 1 room read + 1
 // flat read for the whole set (`cardno IN (...)`), grouped in memory — instead of
 // ~2 per occupant. Per-person card-row locks are taken one at a time in sorted
 // order: provably deadlock-free (all transactions lock shared rows in the same
 // order; no dependence on multi-row-statement lock ordering), bounded by the
-// number of people in the request. Residents are exempt; occupants with no
-// requested nights are skipped.
+// number of people in the request. Residents and members with an exemption are
+// skipped, and so are occupants with no requested nights.
 //   cards         — card_db rows (MUST include `cardno` and `res_status`)
 //   rangesByCard  — { cardno: [{ checkin, checkout }, ...] }
 // Returns Map<cardno, { exceeds, windowNights }> covering every input card.
@@ -105,11 +121,10 @@ export async function checkRollingWindowLimitBatch({ cards, rangesByCard, t = nu
   }
   if (nightsByCard.size === 0) return result;
 
-  const cardnos = [...nightsByCard.keys()].sort();
 
   // Sorted per-person row locks — deadlock-free by ordering (see header).
   if (t) {
-    for (const cardno of cardnos) {
+    for (const cardno of [...nightsByCard.keys()].sort()) {
       await CardDb.findOne({
         where: { cardno },
         attributes: ['cardno'],
@@ -118,6 +133,11 @@ export async function checkRollingWindowLimitBatch({ cards, rangesByCard, t = nu
       });
     }
   }
+
+  // After the locks, so this read cannot fix an older view of the bookings below.
+  await removeExemptCards(nightsByCard, t);
+  if (nightsByCard.size === 0) return result;
+  const cardnos = [...nightsByCard.keys()].sort();
 
   // Padded fetch window from the min/max requested night across the group.
   let min = Infinity;
