@@ -1008,7 +1008,8 @@ const shortReason = (message) => {
   if (/^Room already booked/.test(message)) return 'Already has a room on these dates';
   if (/^Flat already booked/.test(message)) return 'Already has a flat on these dates';
   if (/^Dates are blocked/.test(message)) return 'Closed on these dates';
-  return message;
+  const utsav = message.match(/^These dates are part of (.+), which you are attending/);
+  return utsav ? `At ${utsav[1]} on these dates` : message;
 };
 
 // Preview for a group: when someone cannot be booked, says who and why,
@@ -1037,7 +1038,8 @@ export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
       }
       if (free.length) bookable.push({ ...group, mumukshus: free });
     }
-    if (!refused.length) throw error;
+    const sameForAll = refused.every((r) => r.reason === error.message);
+    if (!refused.length || (!bookable.length && sameForAll)) throw error;
     return [
       ...(bookable.length ? await check(bookable) : []),
       ...refused.map((r) => ({
