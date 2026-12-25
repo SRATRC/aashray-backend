@@ -42,6 +42,7 @@ import {
   setWaitingBookingCountMap
 } from '../helper.js';
 import {
+  checkEachPerson,
   checkRoomAvailabilityForMumukshus,
   checkRoomAlreadyBooked,
   bookRoomForMumukshus,
@@ -433,7 +434,7 @@ async function validate(body, user, data, utsav, response) {
 
   switch (data.booking_type) {
     case TYPE_ROOM:
-      response.roomDetails = await checkRoomAvailability(data, user, utsav);
+      response.roomDetails = await checkRoomAvailability(body, data, user, utsav);
       totalCharge += response.roomDetails.reduce(
         (partialSum, room) => partialSum + room.charge,
         0
@@ -474,7 +475,7 @@ async function validate(body, user, data, utsav, response) {
       break;
 
     case TYPE_FLAT:
-      response.flatDetails = await checkFlatAvailability(data, user);
+      response.flatDetails = await checkFlatAvailability(body, data, user);
       totalCharge += response.flatDetails.reduce(
         (partialSum, flat) => partialSum + flat.charge,
         0
@@ -489,17 +490,13 @@ async function validate(body, user, data, utsav, response) {
   return response;
 }
 
-async function checkRoomAvailability(data, user, utsav) {
+async function checkRoomAvailability(body, data, user, utsav) {
   const { checkin_date, checkout_date, guestGroup } = data.details;
-  const result = await checkRoomAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    guestGroup,
-    user,
-    utsav
-  );
+  const check = (groups) =>
+    checkRoomAvailabilityForMumukshus(checkin_date, checkout_date, groups, user, utsav);
 
-  return result;
+  // Only apps that can show an answer for each person ask for it.
+  return body.per_person ? checkEachPerson(guestGroup, check) : check(guestGroup);
 }
 
 async function bookUtsav(data, t, user) {
@@ -816,9 +813,17 @@ async function bookFlat(data, t, user) {
   };
 }
 
-async function checkFlatAvailability(data, user) {
+function checkFlatAvailability(body, data, user) {
   const { checkin_date, checkout_date, guests } = data.details;
+  const check = ([group]) =>
+    checkFlatForGuests(checkin_date, checkout_date, group.mumukshus, user);
 
+  return body.per_person
+    ? checkEachPerson([{ mumukshus: guests }], check)
+    : check([{ mumukshus: guests }]);
+}
+
+async function checkFlatForGuests(checkin_date, checkout_date, guests, user) {
   // Handle missing checkout_date
   if (!checkout_date) {
     throw new ApiError(400, 'checkout_date is required for flat booking');
@@ -851,13 +856,13 @@ async function checkFlatAvailability(data, user) {
     if (await checkFlatAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        `Flat already booked for ${guest} during selected dates`
+        'Flat already booked during selected dates'
       );
     }
     if (await checkRoomAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        `Room already booked for ${guest} during selected dates`
+        'Room already booked during selected dates'
       );
     }
   }

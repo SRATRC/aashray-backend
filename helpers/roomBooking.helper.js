@@ -1,6 +1,7 @@
 import {
   STATUS_WAITING,
   STATUS_AVAILABLE,
+  STATUS_NOT_AVAILABLE,
   ROOM_STATUS_CHECKEDIN,
   ROOM_STATUS_PENDING_CHECKIN,
   ERR_ROOM_FAILED_TO_BOOK,
@@ -1000,6 +1001,43 @@ async function isMumukshuFlatOwner(cardno, flatno) {
   });
 
   return flat ? true : false;
+}
+
+// Preview for a group: when only some people cannot be booked, says who and why,
+// instead of refusing everyone. `check` is the same check that the booking uses.
+export async function checkEachPerson(groups, check) {
+  try {
+    return await check(groups);
+  } catch (error) {
+    const people = groups.flatMap((g) => g.mumukshus || g.guests || []);
+    if (error.statusCode !== 400 || people.length < 2) throw error;
+
+    const refused = [];
+    const bookable = [];
+    for (const group of groups) {
+      const free = [];
+      for (const person of group.mumukshus || group.guests || []) {
+        try {
+          await check([{ ...group, mumukshus: [person] }]);
+          free.push(person);
+        } catch (e) {
+          if (e.statusCode !== 400) throw e;
+          refused.push({ mumukshu: person, reason: e.message });
+        }
+      }
+      if (free.length) bookable.push({ ...group, mumukshus: free });
+    }
+    if (!bookable.length || !refused.length) throw error;
+    return [
+      ...(await check(bookable)),
+      ...refused.map((r) => ({
+        ...r,
+        status: STATUS_NOT_AVAILABLE,
+        charge: 0,
+        availableCredits: 0
+      }))
+    ];
+  }
 }
 
 export async function checkRoomAvailabilityForMumukshus(
