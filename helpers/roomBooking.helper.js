@@ -1038,6 +1038,8 @@ export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
       }
       if (free.length) bookable.push({ ...group, mumukshus: free });
     }
+    // Closed or already booked is still told for each person. Only an error about the
+    // request itself (wrong dates, for example) stays one error.
     const sameForAll = refused.every((r) => r.reason === error.message);
     if (!refused.length || (!bookable.length && sameForAll)) throw error;
     return [
