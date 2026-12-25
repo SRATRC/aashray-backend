@@ -8,11 +8,7 @@ import {
   ShibirBookingDb,
   ShibirDb
 } from '../../models/associations.js';
-import {
-  matchAdhyayanForLeg,
-  ADHYAYAN_MATCH_WINDOW_DAYS,
-  ATTENDING_EXCLUDED_STATUSES
-} from '../../helpers/adhyayanTravel.helper.js';
+import { matchAdhyayanForLeg, ADHYAYAN_MATCH_WINDOW_DAYS } from '../../helpers/adhyayanTravel.helper.js';
 import { Op } from 'sequelize';
 import {
   ERR_BOOKING_ALREADY_CANCELLED,
@@ -21,6 +17,7 @@ import {
   MSG_UPDATE_SUCCESSFUL,
   STATUS_ADMIN_CANCELLED,
   STATUS_CANCELLED,
+  RESEARCH_CENTRE,
   STATUS_CONFIRMED,
   STATUS_DELETED,
   STATUS_PAYMENT_COMPLETED,
@@ -425,53 +422,33 @@ LEFT JOIN travel_bus_group tbg
       );
   }
 
-  const cardnos = [...new Set(data.map((r) => r.cardno).filter(Boolean))];
-  let registrations = [];
-  if (cardnos.length > 0) {
-    // Only shibirs that could match a leg: matchAdhyayanForLeg looks 14 days either side of a
-    // travel date, so skip shibirs that ended before (earliest date - 14) or start after
-    // (latest date + 14). Keeps long-time members' full history out of the query.
-    const travelDates = data.map((r) => moment(r.date).format('YYYY-MM-DD')).filter((d) => d !== 'Invalid date').sort();
-    const windowStart = moment(travelDates[0]).subtract(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD');
-    const windowEnd = moment(travelDates[travelDates.length - 1]).add(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD');
-    const rows = await ShibirBookingDb.findAll({
-      where: {
-        cardno: { [Op.in]: cardnos },
-        status: { [Op.notIn]: ATTENDING_EXCLUDED_STATUSES }
-      },
-      include: [{
-        model: ShibirDb,
-        as: 'ShibirDb',
-        attributes: ['name', 'start_date', 'end_date'],
-        // A deleted shibir is not an adhyayan the member attends (same rule as has_confirmed_adhyayan).
-        where: {
-          status: { [Op.ne]: STATUS_DELETED },
-          ...(travelDates.length ? { end_date: { [Op.gte]: windowStart }, start_date: { [Op.lte]: windowEnd } } : {})
-        }
-      }],
-      // Deterministic order so same-delta ties in matchAdhyayanForLeg resolve stably.
-      order: [[{ model: ShibirDb, as: 'ShibirDb' }, 'start_date', 'ASC']]
-    });
-    registrations = rows
-      .filter((r) => r.ShibirDb)
-      .map((r) => ({
-        cardno: r.cardno,
-        name: r.ShibirDb.name,
-        start_date: r.ShibirDb.start_date,
-        end_date: r.ShibirDb.end_date,
-        status: r.status
-      }));
-  }
+  const cardnos = [...new Set(data.map((r) => r.cardno))];
+  const registrations = cardnos.length
+    ? await ShibirBookingDb.findAll({
+        attributes: ['cardno'],
+        where: { cardno: cardnos, status: STATUS_CONFIRMED },
+        include: [{
+          model: ShibirDb,
+          as: 'ShibirDb',
+          attributes: ['name', 'start_date', 'end_date'],
+          where: {
+            status: { [Op.ne]: STATUS_DELETED },
+            location: RESEARCH_CENTRE,
+            end_date: { [Op.gte]: moment(start_date).subtract(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD') },
+            start_date: { [Op.lte]: moment(end_date).add(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD') }
+          }
+        }],
+        order: [[{ model: ShibirDb, as: 'ShibirDb' }, 'start_date', 'ASC']]
+      })
+    : [];
 
-  // Index registrations by cardno once so the per-row match is O(rows + registrations).
-  const registrationsByCardno = new Map();
-  for (const reg of registrations) {
-    if (!registrationsByCardno.has(reg.cardno)) registrationsByCardno.set(reg.cardno, []);
-    registrationsByCardno.get(reg.cardno).push(reg);
+  const sessionsByCard = new Map();
+  for (const { cardno, ShibirDb: session } of registrations) {
+    if (!sessionsByCard.has(cardno)) sessionsByCard.set(cardno, []);
+    sessionsByCard.get(cardno).push(session);
   }
-
   for (const item of data) {
-    item.adhyayan = matchAdhyayanForLeg(item, registrationsByCardno.get(item.cardno) || []);
+    item.adhyayan = matchAdhyayanForLeg(item, sessionsByCard.get(item.cardno) || []);
   }
 
   req.log.info('travel_fetch_upcoming_bookings_success', { start_date, end_date, count: data.length });
