@@ -819,7 +819,7 @@ function checkFlatAvailability(body, data, user) {
     checkFlatForGuests(checkin_date, checkout_date, group.mumukshus, user);
 
   return body.per_person
-    ? checkEachPerson([{ mumukshus: guests }], check)
+    ? checkEachPerson([{ mumukshus: guests }], check, 'guest')
     : check([{ mumukshus: guests }]);
 }
 
@@ -853,16 +853,17 @@ async function checkFlatForGuests(checkin_date, checkout_date, guests, user) {
 
   // Check if any guest already has a flat or room booking for these dates
   for (const guest of guests) {
+    const who = guests.length > 1 ? ` for ${guest}` : '';
     if (await checkFlatAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        'Flat already booked during selected dates'
+        `Flat already booked${who} during selected dates`
       );
     }
     if (await checkRoomAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        'Room already booked during selected dates'
+        `Room already booked${who} during selected dates`
       );
     }
   }

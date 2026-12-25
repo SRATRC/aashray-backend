@@ -1005,11 +1005,13 @@ async function isMumukshuFlatOwner(cardno, flatno) {
 
 // Preview for a group: when only some people cannot be booked, says who and why,
 // instead of refusing everyone. `check` is the same check that the booking uses.
-export async function checkEachPerson(groups, check) {
+export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
   try {
     return await check(groups);
   } catch (error) {
-    const people = groups.flatMap((g) => g.mumukshus || g.guests || []);
+    const people = (Array.isArray(groups) ? groups : []).flatMap(
+      (g) => g.mumukshus || g.guests || []
+    );
     if (error.statusCode !== 400 || people.length < 2) throw error;
 
     const refused = [];
@@ -1022,7 +1024,7 @@ export async function checkEachPerson(groups, check) {
           free.push(person);
         } catch (e) {
           if (e.statusCode !== 400) throw e;
-          refused.push({ mumukshu: person, reason: e.message });
+          refused.push({ [idKey]: person, reason: e.message });
         }
       }
       if (free.length) bookable.push({ ...group, mumukshus: free });

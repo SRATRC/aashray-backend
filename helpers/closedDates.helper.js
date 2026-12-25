@@ -1,4 +1,4 @@
-import moment from 'moment';
+import moment from 'moment-timezone';
 import Sequelize from 'sequelize';
 import { BlockDates, UtsavDb } from '../models/associations.js';
 import { RESEARCH_CENTRE, STATUS_ACTIVE, STATUS_WAITING } from '../config/constants.js';
@@ -11,7 +11,7 @@ import { getUtsavBookings } from './utsavBooking.helper.js';
 //   waitlist - stays wait for staff
 //   utsav    - closed for the Utsav; `attending` says if this member has a place on it
 export async function getClosedPeriods(cardno) {
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   const blocks = await BlockDates.findAll({
     where: { status: STATUS_ACTIVE, checkout: { [Sequelize.Op.gte]: today } },
     order: [['checkin', 'ASC']]
