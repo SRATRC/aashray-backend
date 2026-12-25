@@ -70,7 +70,7 @@ import {
   getOverlappingRoomBookings,
   baseGender,
   getPriorityOrderForMonth,
-  isGroundFloorRoom,
+  bookingGender,
   isSeniorCitizen,
   resolveSearchGenders
 } from '../../helpers/roomBooking.helper.js';
@@ -1302,7 +1302,7 @@ export const updateRoomBooking = async (req, res) => {
   await booking.update(
     {
       roomno,
-      ...(roomno !== 'NA' && !isGroundFloorRoom(roomno) && { gender: baseGender(booking.gender) }),
+      ...(roomno !== 'NA' && { gender: bookingGender(baseGender(booking.gender), true, roomno) }),
       updatedBy: req.user.username
     },
     { transaction: t }

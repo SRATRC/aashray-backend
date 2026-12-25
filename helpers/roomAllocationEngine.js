@@ -16,12 +16,15 @@ import database from '../config/database.js';
 import { QueryTypes, Op } from 'sequelize';
 import {
   RoomDb,
+  UtsavDb,
+  UtsavPackagesDb,
   UtsavRoomConfig,
   FlatDb,
   CustomForm,
   CustomFormResponse,
   RoomBooking
 } from '../models/associations.js';
+import { fetchBlockedRoomnos } from './roomBooking.helper.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -45,8 +48,8 @@ function getRoomMeta(roomNumber) {
  * Group roomdb beds by room number, deriving capacity and meta.
  * Returns Map<roomNumber, { capacity, property, floor, gender, roomtype, beds[] }>
  */
-async function getRoomDbGrouped() {
-  const beds = await RoomDb.findAll({ raw: true });
+async function getRoomDbGrouped(transaction = null) {
+  const beds = await RoomDb.findAll({ raw: true, transaction });
   const groups = new Map();
 
   beds.forEach(bed => {
@@ -70,6 +73,64 @@ async function getRoomDbGrouped() {
   });
 
   return groups;
+}
+
+// ─── Dated Room Blocks ───────────────────────────────────────────────────────
+
+/**
+ * Beds under a dated block at any time during the event, including package days outside the event dates.
+ * Permanent blocks are left out: staff choose per event whether to open those rooms (is_blocked).
+ * Returns Map<roomNumber, { beds: Set<letter>, all: boolean }>
+ */
+export async function fetchUtsavBlockedBeds(utsavid, transaction = null) {
+  const [utsav, packages] = await Promise.all([
+    UtsavDb.findByPk(utsavid, { attributes: ['start_date', 'end_date'], raw: true, transaction }),
+    UtsavPackagesDb.findAll({ where: { utsavid }, attributes: ['start_date', 'end_date'], raw: true, transaction })
+  ]);
+  const stays = [utsav, ...packages];
+  const starts = stays.map(s => s?.start_date).filter(Boolean).sort();
+  const ends = stays.map(s => s?.end_date).filter(Boolean).sort();
+  const blocked = new Map();
+  if (!starts.length || !ends.length) return blocked;
+
+  const roomnos = await fetchBlockedRoomnos(starts[0], ends[ends.length - 1], transaction, true);
+  if (!roomnos.length) return blocked;
+
+  roomnos.forEach(roomno => {
+    const match = String(roomno).match(/^(\d+)([A-Z]+)$/);
+    if (!match) return;
+    if (!blocked.has(match[1])) blocked.set(match[1], { beds: new Set(), all: false });
+    blocked.get(match[1]).beds.add(match[2]);
+  });
+  const roomGroups = await getRoomDbGrouped(transaction);
+  for (const [num, room] of blocked) {
+    room.all = (roomGroups.get(num)?.beds || []).every(bed => room.beds.has(bed));
+  }
+  return blocked;
+}
+
+/**
+ * Whether a room label ('5A', '5 A', 'Room 5_A', 'Room 5', 'Room 5_FLOOR') points at a blocked bed.
+ * A label without a bed letter is blocked only when the whole room is.
+ */
+export function isBlockedBed(blockedBeds, label) {
+  const match = String(label || '').trim().match(/^(?:Room\s*(?:No\.?|#)?\s*)?(\d+)(?:[\s_-]*([A-Z]|FLOOR(?:[\s_-]*\d+)?))?$/i);
+  const room = match && blockedBeds.get(match[1]);
+  if (!room) return false;
+  return room.all || room.beds.has(String(match[2] || '').toUpperCase());
+}
+
+/**
+ * Take dated blocks out of an RC room's free beds. A fully blocked room has none, floor beds included.
+ */
+export function withoutBlockedBeds(room, blockedBeds) {
+  const blocked = room.is_inside_rc ? blockedBeds.get(room.room_group) : null;
+  if (!blocked) return room;
+  return {
+    ...room,
+    blocked_beds: [...blocked.beds],
+    avail_capacity: blocked.all ? 0 : Math.max(0, room.avail_capacity - blocked.beds.size)
+  };
 }
 
 // ─── Phase 1: Initialize Event Room Inventory ────────────────────────────────
@@ -143,13 +204,14 @@ const NRI_CENTERS = [
  * @param {Object} config - { seniorAge, utsavStartDate, utsavEndDate, engagementMap, fastTrackData, pastHistoryMap }
  */
 export function preprocessGuests(participants, config) {
-  const { seniorAge = 65, utsavStartDate, utsavEndDate, fastTrackData = {} } = config;
+  const { seniorAge = 65, utsavStartDate, utsavEndDate, fastTrackData = {}, blockedBeds = new Map() } = config;
   const { flatOwnerMap = new Map(), formGuestMap = new Map(), prePostRoomMap = new Map() } = fastTrackData;
 
   return participants
     .map(p => {
       const cardnoClean = String(p.cardno || '').trim();
       const mobClean = String(p.mobno || '').trim();
+      const currentRoom = p.roomno && p.roomno !== '-' && !isBlockedBed(blockedBeds, p.roomno) ? p.roomno : null;
       const age = parseInt(p.age, 10) || 0;
       const country = String(p.country || '').trim().toLowerCase();
       const center = String(p.center || '').trim().toLowerCase();
@@ -192,8 +254,12 @@ export function preprocessGuests(participants, config) {
       let fastTrackTag = '';
       let fastTrackReason = '';
 
+      // A usual room that is blocked is skipped, so the later rules still apply (a bed staff gave them is kept).
+      const hostRoom = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+      const prePostRoom = prePostRoomMap.get(cardnoClean)?.roomno;
+
       // 1. Flat / Room Owner in flatdb
-      if (flatOwnerMap.has(cardnoClean)) {
+      if (flatOwnerMap.has(cardnoClean) && !isBlockedBed(blockedBeds, flatOwnerMap.get(cardnoClean))) {
         const fno = flatOwnerMap.get(cardnoClean);
         const fNum = parseInt(fno, 10);
         const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
@@ -204,8 +270,8 @@ export function preprocessGuests(participants, config) {
         fastTrackReason = `${isRcRoom ? 'Room' : 'Flat'} Owner (${prefix}${fno})`;
       }
       // 2. Flat / Room Host Form Guest (co-owner or verified guest from form)
-      else if (formGuestMap.has(cardnoClean) || formGuestMap.has(mobClean)) {
-        const fno = formGuestMap.get(cardnoClean) || formGuestMap.get(mobClean);
+      else if (hostRoom && !isBlockedBed(blockedBeds, hostRoom)) {
+        const fno = hostRoom;
         const fNum = parseInt(fno, 10);
         const isRcRoom = !isNaN(fNum) && fNum >= 1 && fNum <= 60;
         const prefix = isRcRoom ? 'Room ' : 'Flat ';
@@ -215,7 +281,7 @@ export function preprocessGuests(participants, config) {
         fastTrackReason = `Host Form (${prefix}${fno})`;
       }
       // 3. Pre/Post event room booking
-      else if (prePostRoomMap.has(cardnoClean) && prePostRoomMap.get(cardnoClean).roomno && prePostRoomMap.get(cardnoClean).roomno !== 'NA' && prePostRoomMap.get(cardnoClean).roomno !== '-') {
+      else if (prePostRoom && prePostRoom !== 'NA' && prePostRoom !== '-' && !isBlockedBed(blockedBeds, prePostRoom)) {
         const prePost = prePostRoomMap.get(cardnoClean);
         isFastTracked = true;
         fastTrackRoom = prePost.roomno;
@@ -225,14 +291,14 @@ export function preprocessGuests(participants, config) {
       // 4. PR / Seva Kutir / Flat resident status
       else if (['PR', 'SEVA KUTIR', 'FLAT'].includes(resStatus)) {
         isFastTracked = true;
-        fastTrackRoom = p.roomno && p.roomno !== '-' ? p.roomno : resStatus;
+        fastTrackRoom = currentRoom || resStatus;
         fastTrackTag = resStatus;
         fastTrackReason = `Resident Status: ${resStatus}`;
       }
       // 5. Manual admin assignment
-      else if (p.roomno && p.roomno !== '-' && p.updatedBy && p.updatedBy !== 'SYSTEM-ROOM-ALLOCATION') {
+      else if (currentRoom && p.updatedBy && p.updatedBy !== 'SYSTEM-ROOM-ALLOCATION') {
         isFastTracked = true;
-        fastTrackRoom = p.roomno;
+        fastTrackRoom = currentRoom;
         fastTrackTag = 'Manual';
         fastTrackReason = `Manually assigned by admin (${p.updatedBy})`;
       }
@@ -252,7 +318,7 @@ export function preprocessGuests(participants, config) {
         reviewFlag,
         isFastTracked,
         allocated: isFastTracked,
-        allottedRoom: isFastTracked ? fastTrackRoom : (p.roomno && p.roomno !== '-' ? p.roomno : null),
+        allottedRoom: isFastTracked ? fastTrackRoom : currentRoom,
         bedLabel: isFastTracked ? fastTrackRoom : null,
         fastTrackTag,
         fastTrackReason,
@@ -287,8 +353,8 @@ export function preprocessGuests(participants, config) {
 /**
  * Fetch the active room inventory for an event from utsav_room_config.
  */
-export async function getEventRooms(utsavid) {
-  return UtsavRoomConfig.findAll({
+export async function getEventRooms(utsavid, blockedBeds) {
+  const rooms = await UtsavRoomConfig.findAll({
     where: {
       utsavid,
       is_blocked: 0,
@@ -302,6 +368,9 @@ export async function getEventRooms(utsavid) {
     ],
     raw: true
   });
+  return rooms
+    .map(room => withoutBlockedBeds(room, blockedBeds))
+    .filter(room => room.avail_capacity > 0);
 }
 
 /**
@@ -397,7 +466,7 @@ export function assignBeds(rooms, guests) {
 
     // Find fast-tracked occupants with fixed bed letters (e.g. Room 1_B)
     const dynamicOccupants = [];
-    const usedLetters = new Set();
+    const usedLetters = new Set(room.blocked_beds);
 
     room.allOccupants.forEach(g => {
       const cleanLabel = String(g.bedLabel || '').replace(/^Room\s*(No\.?|#)?\s*/i, '').trim();
@@ -477,7 +546,7 @@ export function assignSplitBeds(rooms, allGuests, effectiveSplitDate) {
 
     // Find beds already claimed by Pkg A in this room
     const aGuests = roomPkgA.get(key) || [];
-    const usedLetters = new Set();
+    const usedLetters = new Set(room.blocked_beds);
     aGuests.forEach(g => {
       const cleanLabel = String(g.bedLabel || '').replace(/^Room\s*(No\.?|#)?\s*/i, '').trim();
       const match = cleanLabel.match(/^(\d+)_?([A-Z])$/i);
@@ -760,14 +829,15 @@ export async function runSmartAllocation(params) {
   });
 
   // Fetch event room inventory
-  let rooms = await getEventRooms(utsavid);
+  const blockedBeds = await fetchUtsavBlockedBeds(utsavid);
+  let rooms = await getEventRooms(utsavid, blockedBeds);
   if (!rooms.length) {
     throw new Error('No room inventory found for this event. Please initialize rooms first.');
   }
 
   // Preprocess & classify guests with past stay history fairness and engagement score
   const guests = preprocessGuests(participants, {
-    seniorAge, utsavStartDate, utsavEndDate, fastTrackData,
+    seniorAge, utsavStartDate, utsavEndDate, fastTrackData, blockedBeds,
     pastHistoryMap: params.pastHistoryMap || new Map(),
     engagementMap: params.engagementMap || new Map()
   });
