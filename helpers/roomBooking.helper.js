@@ -1003,6 +1003,14 @@ async function isMumukshuFlatOwner(cardno, flatno) {
   return flat ? true : false;
 }
 
+// The preview already shows the name and the dates, so the reason leaves them out.
+const shortReason = (message) => {
+  if (/^Room already booked/.test(message)) return 'Already has a room on these dates';
+  if (/^Flat already booked/.test(message)) return 'Already has a flat on these dates';
+  if (/^Dates are blocked/.test(message)) return 'Closed on these dates';
+  return message;
+};
+
 // Preview for a group: when only some people cannot be booked, says who and why,
 // instead of refusing everyone. `check` is the same check that the booking uses.
 export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
@@ -1024,7 +1032,7 @@ export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
           free.push(person);
         } catch (e) {
           if (e.statusCode !== 400) throw e;
-          refused.push({ [idKey]: person, reason: e.message });
+          refused.push({ [idKey]: person, reason: shortReason(e.message) });
         }
       }
       if (free.length) bookable.push({ ...group, mumukshus: free });
