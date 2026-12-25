@@ -4,8 +4,12 @@ import {
   Transactions,
   TravelBusGroup,
   TravelBusPassengers,
-  TravelBusStops
+  TravelBusStops,
+  ShibirBookingDb,
+  ShibirDb
 } from '../../models/associations.js';
+import { matchAdhyayanForLeg, ADHYAYAN_MATCH_WINDOW_DAYS } from '../../helpers/adhyayanTravel.helper.js';
+import { Op } from 'sequelize';
 import {
   ERR_BOOKING_ALREADY_CANCELLED,
   ERR_BOOKING_NOT_FOUND,
@@ -13,6 +17,7 @@ import {
   MSG_UPDATE_SUCCESSFUL,
   STATUS_ADMIN_CANCELLED,
   STATUS_CANCELLED,
+  RESEARCH_CENTRE,
   STATUS_CONFIRMED,
   STATUS_DELETED,
   STATUS_PAYMENT_COMPLETED,
@@ -416,6 +421,36 @@ LEFT JOIN travel_bus_group tbg
           item.bus_group_id
       );
   }
+
+  const cardnos = [...new Set(data.map((r) => r.cardno))];
+  const registrations = cardnos.length
+    ? await ShibirBookingDb.findAll({
+        attributes: ['cardno'],
+        where: { cardno: cardnos, status: STATUS_CONFIRMED },
+        include: [{
+          model: ShibirDb,
+          as: 'ShibirDb',
+          attributes: ['name', 'start_date', 'end_date'],
+          where: {
+            status: { [Op.ne]: STATUS_DELETED },
+            location: RESEARCH_CENTRE,
+            end_date: { [Op.gte]: moment(start_date).subtract(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD') },
+            start_date: { [Op.lte]: moment(end_date).add(ADHYAYAN_MATCH_WINDOW_DAYS, 'days').format('YYYY-MM-DD') }
+          }
+        }],
+        order: [[{ model: ShibirDb, as: 'ShibirDb' }, 'start_date', 'ASC']]
+      })
+    : [];
+
+  const sessionsByCard = new Map();
+  for (const { cardno, ShibirDb: session } of registrations) {
+    if (!sessionsByCard.has(cardno)) sessionsByCard.set(cardno, []);
+    sessionsByCard.get(cardno).push(session);
+  }
+  for (const item of data) {
+    item.adhyayan = matchAdhyayanForLeg(item, sessionsByCard.get(item.cardno) || []);
+  }
+
   req.log.info('travel_fetch_upcoming_bookings_success', { start_date, end_date, count: data.length });
   return res.status(200).send({ message: 'Fetched data', data });
 };
