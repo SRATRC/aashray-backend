@@ -565,7 +565,7 @@ export async function assertRoomsAvailableForMove(bookings, newRooms, t) {
   // Lock every new room before the first check, so all checks see the same latest data.
   await RoomDb.findAll({
     attributes: ['roomno'],
-    where: { roomno: moves.map((m) => m.roomno) },
+    where: { roomno: moves.map((m) => m.roomno).filter((roomno) => roomno !== 'NA') },
     order: [['roomno', 'ASC']],
     transaction: t,
     lock: t.LOCK.UPDATE
