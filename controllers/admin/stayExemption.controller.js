@@ -45,6 +45,12 @@ export const createExemption = async (req, res) => {
   });
   if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
+  const { is_permanent, valid_from, valid_to } = form;
+  const duplicate = await RoomBookingExemption.findOne({
+    where: { cardno: card.cardno, is_permanent, valid_from, valid_to }
+  });
+  if (duplicate) throw new ApiError(400, 'This member is already on the list');
+
   const exemption = await RoomBookingExemption.create({
     ...form,
     cardno: card.cardno,
