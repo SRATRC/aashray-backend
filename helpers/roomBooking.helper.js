@@ -29,6 +29,7 @@ import {
   RoomAllocationPriority,
   RoomBlock,
   RoomBooking,
+  CardDb,
   RoomDb,
   FlatBooking,
   FlatDb,
@@ -485,7 +486,7 @@ async function findRoomOfGender(
   return null;
 }
 
-function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId = null) {
+function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingIds = []) {
   return RoomBooking.findOne({
     attributes: ['bookingid', 'checkin', 'checkout'],
     where: {
@@ -493,7 +494,7 @@ function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId 
       checkout: { [Sequelize.Op.gt]: checkin },
       checkin: { [Sequelize.Op.lt]: checkout },
       status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] },
-      ...(excludeBookingId && { bookingid: { [Sequelize.Op.ne]: excludeBookingId } })
+      bookingid: { [Sequelize.Op.notIn]: excludeBookingIds }
     },
     transaction: t,
     lock: t.LOCK.UPDATE
@@ -527,7 +528,55 @@ async function lockRoomIfFree(roomno, checkin, checkout, t) {
   return clash ? null : room;
 }
 
-export async function assertRoomAvailableForMove(booking, roomno, t) {
+// The guests who already hold these rooms on any night of `booking`'s stay.
+export function findRoomBookingsInRooms(roomnos, booking) {
+  return RoomBooking.findAll({
+    attributes: ['bookingid', 'roomno', 'checkin', 'checkout', 'status'],
+    where: {
+      roomno: roomnos,
+      bookingid: { [Sequelize.Op.ne]: booking.bookingid },
+      checkin: { [Sequelize.Op.lt]: exclusiveCheckout(booking.checkin, booking.checkout) },
+      checkout: { [Sequelize.Op.gt]: booking.checkin },
+      status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] }
+    },
+    include: [{ model: CardDb, attributes: ['issuedto'] }],
+    order: [['checkin', 'ASC']]
+  });
+}
+
+// Checks every new room at once, so guests can trade rooms with each other.
+export async function assertRoomsAvailableForMove(bookings, newRooms, t) {
+  const moves = bookings
+    .map((booking) => ({ booking, roomno: newRooms.get(booking.bookingid) }))
+    .sort((a, b) => String(a.roomno).localeCompare(String(b.roomno)));
+
+  for (const [i, a] of moves.entries()) {
+    const sameRoom = moves.slice(i + 1).find(
+      (b) =>
+        a.roomno !== 'NA' &&
+        String(a.roomno).toLowerCase() === String(b.roomno).toLowerCase() &&
+        a.booking.checkin < exclusiveCheckout(b.booking.checkin, b.booking.checkout) &&
+        b.booking.checkin < exclusiveCheckout(a.booking.checkin, a.booking.checkout)
+    );
+    if (sameRoom) {
+      throw new ApiError(409, `Two guests cannot both move to room ${a.roomno}`);
+    }
+  }
+  // Lock every new room before the first check, so all checks see the same latest data.
+  await RoomDb.findAll({
+    attributes: ['roomno'],
+    where: { roomno: moves.map((m) => m.roomno) },
+    order: [['roomno', 'ASC']],
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  const movingIds = bookings.map((b) => b.bookingid);
+  for (const { booking, roomno } of moves) {
+    await assertRoomAvailableForMove(booking, roomno, movingIds, t);
+  }
+}
+
+async function assertRoomAvailableForMove(booking, roomno, movingIds, t) {
   if (!roomno) throw new ApiError(400, 'roomno is required');
   if (roomno === 'NA' || roomno === booking.roomno) return;
 
@@ -558,16 +607,12 @@ export async function assertRoomAvailableForMove(booking, roomno, t) {
     throw new ApiError(400, `Room ${roomno} is for ${roomSex === 'M' ? 'men' : 'women'}`);
   }
 
-  const clashCheckout =
-    booking.checkin === booking.checkout
-      ? moment(booking.checkin).add(1, 'day').format('YYYY-MM-DD')
-      : booking.checkout;
   const clash = await findClashingRoomBooking(
     roomno,
     booking.checkin,
-    clashCheckout,
+    exclusiveCheckout(booking.checkin, booking.checkout),
     t,
-    booking.bookingid
+    movingIds
   );
   if (clash) {
     throw new ApiError(

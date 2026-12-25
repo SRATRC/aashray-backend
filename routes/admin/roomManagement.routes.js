@@ -69,7 +69,7 @@ router.use(authorizeRoles(ROLE_OFFICE_ADMIN, ROLE_SUPER_ADMIN, ROLE_ROOM_ADMIN))
 
 // room routes
 router.post('/bookForMumukshu', CatchAsync(roomBooking));
-router.put('/update_room_booking', CatchAsync(updateRoomBooking));
+router.put('/update_room_booking', catchAsyncRetry(updateRoomBooking));
 router.put('/update_booking_status', CatchAsync(updateBookingStatus));
 router.get('/room_list', CatchAsync(roomList));
 router.get('/available_rooms/:bookingid', CatchAsync(availableRooms));
