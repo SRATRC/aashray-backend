@@ -1,7 +1,7 @@
 import moment from 'moment';
 import Sequelize from 'sequelize';
 import { BlockDates, UtsavDb } from '../models/associations.js';
-import { RESEARCH_CENTRE, STATUS_ACTIVE } from '../config/constants.js';
+import { RESEARCH_CENTRE, STATUS_ACTIVE, STATUS_WAITING } from '../config/constants.js';
 import { isBlockFromUtsav } from '../controllers/helper.js';
 import { getUtsavBookings } from './utsavBooking.helper.js';
 
@@ -9,7 +9,7 @@ import { getUtsavBookings } from './utsavBooking.helper.js';
 // Staff notes on a block stay private; only an Utsav's name is shown.
 //   closed   - no stays
 //   waitlist - stays wait for staff
-//   utsav    - closed for the Utsav; `attending` says if this member is booked on it
+//   utsav    - closed for the Utsav; `attending` says if this member has a place on it
 export async function getClosedPeriods(cardno) {
   const today = moment().format('YYYY-MM-DD');
   const blocks = await BlockDates.findAll({
@@ -29,7 +29,9 @@ export async function getClosedPeriods(cardno) {
       }
     }
   });
-  const attended = (await getUtsavBookings([cardno], firstDay, lastDay)).map((b) => b.utsavid);
+  const attended = (await getUtsavBookings([cardno], firstDay, lastDay))
+    .filter((b) => b.status !== STATUS_WAITING)
+    .map((b) => b.utsavid);
 
   return blocks.map((block) => {
     const { checkin: from, checkout: to } = block;
