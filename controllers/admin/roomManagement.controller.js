@@ -2053,7 +2053,7 @@ export const updateBookingStatus = async (req, res) => {
     ],
     where: { bookingid },
     transaction: t,
-    lock: { level: t.LOCK.UPDATE, of: RoomBooking }
+    lock: t.LOCK.UPDATE
   });
   if (!booking) {
     req.log.warn('update_room_booking_status_not_found', { bookingid });
@@ -2081,7 +2081,13 @@ export const updateBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      const card = await validateCard(cardno);
+      // Locked, so two approvals for one payer cannot spend the same credits.
+      const card = await CardDb.findOne({
+        where: { cardno },
+        transaction: t,
+        lock: t.LOCK.UPDATE
+      });
+      if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
       // cap for the occupant. Non-blocking: promotion proceeds; the warning is
@@ -2426,7 +2432,7 @@ export const updateFlatBookingStatus = async (req, res) => {
     ],
     where: { bookingid },
     transaction: t,
-    lock: { level: t.LOCK.UPDATE, of: FlatBooking }
+    lock: t.LOCK.UPDATE
   });
   if (!booking) {
     req.log.warn('update_flat_booking_status_not_found', { bookingid });
@@ -2454,7 +2460,13 @@ export const updateFlatBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      const card = await validateCard(cardno);
+      // Locked, so two approvals for one payer cannot spend the same credits.
+      const card = await CardDb.findOne({
+        where: { cardno },
+        transaction: t,
+        lock: t.LOCK.UPDATE
+      });
+      if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
       // cap for the occupant. Non-blocking: promotion proceeds; the warning is
@@ -2467,7 +2479,7 @@ export const updateFlatBookingStatus = async (req, res) => {
       });
 
       const rate = NAC_ROOM_PRICE; // a flat night costs the Non-AC room rate
-      const ownFlat = await isMumukshuFlatOwner(booking.cardno, booking.flatno);
+      const ownFlat = await isMumukshuFlatOwner(booking.cardno, booking.flatno, t);
       const baseAmount = ownFlat ? 0 : rate * booking.nights;
 
       let discount = 0;

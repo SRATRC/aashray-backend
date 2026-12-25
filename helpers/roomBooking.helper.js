@@ -928,7 +928,7 @@ export async function createFlatBooking(
 
   let status = STATUS_PAYMENT_PENDING;
 
-  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno);
+  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno, t);
   if (mumukshuIsFlatOwner) {
     status = ROOM_STATUS_PENDING_CHECKIN;
   }
@@ -999,13 +999,14 @@ export async function createFlatBooking(
   return { t, discountedAmount, bookingId };
 }
 
-export async function isMumukshuFlatOwner(cardno, flatno) {
+export async function isMumukshuFlatOwner(cardno, flatno, t = null) {
   const flat = await FlatDb.findOne({
     attributes: ['flatno'],
     where: {
       owner: cardno,
       flatno: flatno
-    }
+    },
+    transaction: t
   });
 
   return flat ? true : false;
