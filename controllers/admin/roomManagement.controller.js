@@ -2036,6 +2036,30 @@ async function attachLatestTransactions(bookings) {
   return bookings;
 }
 
+// Locks the booking, then the guest's and the payer's cards, so two approvals at once
+// cannot pay twice or spend the same credits. Cards are locked in the same sorted order
+// as in the night limit check, so requests cannot block each other.
+async function lockBookingWithCards(Model, bookingid, t) {
+  const booking = await Model.findOne({
+    where: { bookingid },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!booking) return {};
+
+  const payer = booking.bookedBy || booking.cardno;
+  const cards = {};
+  for (const cardno of [...new Set([booking.cardno, payer])].sort()) {
+    cards[cardno] = await CardDb.findOne({
+      where: { cardno },
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+  }
+  booking.CardDb = cards[booking.cardno];
+  return { booking, payerCard: cards[payer] };
+}
+
 export const updateBookingStatus = async (req, res) => {
   const { bookingid, status, description } = req.body;
 
@@ -2044,17 +2068,7 @@ export const updateBookingStatus = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
 
-  const booking = await RoomBooking.findOne({
-    include: [
-      {
-        model: CardDb,
-        attributes: ['issuedto', 'token']
-      }
-    ],
-    where: { bookingid },
-    transaction: t,
-    lock: t.LOCK.UPDATE
-  });
+  const { booking, payerCard } = await lockBookingWithCards(RoomBooking, bookingid, t);
   if (!booking) {
     req.log.warn('update_room_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
@@ -2081,12 +2095,7 @@ export const updateBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      // Locked, so two approvals for one payer cannot spend the same credits.
-      const card = await CardDb.findOne({
-        where: { cardno },
-        transaction: t,
-        lock: t.LOCK.UPDATE
-      });
+      const card = payerCard;
       if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
@@ -2423,17 +2432,7 @@ export const updateFlatBookingStatus = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
 
-  const booking = await FlatBooking.findOne({
-    include: [
-      {
-        model: CardDb,
-        attributes: ['issuedto', 'token']
-      }
-    ],
-    where: { bookingid },
-    transaction: t,
-    lock: t.LOCK.UPDATE
-  });
+  const { booking, payerCard } = await lockBookingWithCards(FlatBooking, bookingid, t);
   if (!booking) {
     req.log.warn('update_flat_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
@@ -2460,12 +2459,7 @@ export const updateFlatBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      // Locked, so two approvals for one payer cannot spend the same credits.
-      const card = await CardDb.findOne({
-        where: { cardno },
-        transaction: t,
-        lock: t.LOCK.UPDATE
-      });
+      const card = payerCard;
       if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
