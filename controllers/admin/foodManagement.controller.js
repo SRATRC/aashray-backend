@@ -34,6 +34,12 @@ import { sendWhatsAppMessage } from '../../utils/sendWhatsAppMessage.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import { getTappDailyAayambilCounts, getVendorFoodSummary } from '../../utils/customFormActions.js';
 
+// The Smiles team has until this hour, Indian time, to change tomorrow's meals.
+const isTomorrowPastCutoff = (date, hour) => {
+  const now = moment().tz('Asia/Kolkata');
+  const tomorrow = now.clone().add(1, 'day').format('YYYY-MM-DD');
+  return moment.utc(date).format('YYYY-MM-DD') === tomorrow && now.hour() >= hour;
+};
 
 export const issuePlate = async (req, res) => {
   const t = await database.transaction();
@@ -394,20 +400,7 @@ export const bulkBooking = async (req, res) => {
 
   // Time restriction for smilesAdmin role
   if (req.roles?.includes('smilesAdmin')) {
-    const bookingDate = new Date(date);
-    const now = new Date();
-
-    const tomorrow = new Date();
-    tomorrow.setDate(now.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0);
-
-    const cutoff = new Date();
-    cutoff.setHours(11, 0, 0, 0); // today 11:00 AM
-
-    if (
-      bookingDate.toDateString() === tomorrow.toDateString() &&
-      now > cutoff
-    ) {
+    if (isTomorrowPastCutoff(date, 11)) {
       req.log.warn('bulk_food_booking_time_restriction', { date, role: 'smilesAdmin' });
       return res.status(403).send({
         message: "You can't book food for tomorrow after 11:00 AM today."
@@ -558,20 +551,7 @@ export const editBulkBooking = async (req, res) => {
 
   // Time restriction logic for smilesAdmin
   if (req.roles?.includes('smilesAdmin')) {
-    const bookingDate = new Date(booking.date); // date stored in DB
-    const now = new Date();
-
-    const tomorrow = new Date();
-    tomorrow.setDate(now.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0); // reset to midnight
-
-    const cutoff = new Date();
-    cutoff.setHours(20, 0, 0, 0); // today 8:00 PM
-
-    if (
-      bookingDate.toDateString() === tomorrow.toDateString() &&
-      now > cutoff
-    ) {
+    if (isTomorrowPastCutoff(booking.date, 20)) {
       req.log.warn('edit_bulk_booking_time_restriction', { bookingid, bookingDate: booking.date, role: 'smilesAdmin' });
       return res.status(403).send({
         message: "You can't edit tomorrow's booking after 8:00 PM today."

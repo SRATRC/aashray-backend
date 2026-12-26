@@ -2011,7 +2011,7 @@ function validateDateConstraints(fields, responses) {
                 };
 
                 const getISTHour = (d) => {
-                    const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false });
+                    const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' });
                     return parseInt(formatter.format(d), 10);
                 };
 
