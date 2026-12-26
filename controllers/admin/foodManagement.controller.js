@@ -34,13 +34,6 @@ import { sendWhatsAppMessage } from '../../utils/sendWhatsAppMessage.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import { getTappDailyAayambilCounts, getVendorFoodSummary } from '../../utils/customFormActions.js';
 
-// The Smiles team has until this hour, Indian time, to change tomorrow's meals.
-const isTomorrowPastCutoff = (date, hour) => {
-  const now = moment().tz('Asia/Kolkata');
-  const tomorrow = now.clone().add(1, 'day').format('YYYY-MM-DD');
-  return moment.utc(date).format('YYYY-MM-DD') === tomorrow && now.hour() >= hour;
-};
-
 export const issuePlate = async (req, res) => {
   const t = await database.transaction();
   req.transaction = t;
@@ -400,10 +393,12 @@ export const bulkBooking = async (req, res) => {
 
   // Time restriction for smilesAdmin role
   if (req.roles?.includes('smilesAdmin')) {
-    if (isTomorrowPastCutoff(date, 11)) {
+    // Closed from 11 AM Indian time the day before the meal, and it stays closed.
+    const cutoff = moment.tz(date, 'Asia/Kolkata').subtract(1, 'day').hour(11);
+    if (moment().isSameOrAfter(cutoff)) {
       req.log.warn('bulk_food_booking_time_restriction', { date, role: 'smilesAdmin' });
       return res.status(403).send({
-        message: "You can't book food for tomorrow after 11:00 AM today."
+        message: "Meals must be booked by 11:00 AM the day before."
       });
     }
   }
@@ -551,7 +546,10 @@ export const editBulkBooking = async (req, res) => {
 
   // Time restriction logic for smilesAdmin
   if (req.roles?.includes('smilesAdmin')) {
-    if (isTomorrowPastCutoff(booking.date, 20)) {
+    // Only tomorrow's booking closes; changes on the day itself stay open.
+    const now = moment().tz('Asia/Kolkata');
+    const tomorrow = now.clone().add(1, 'day').format('YYYY-MM-DD');
+    if (moment.utc(booking.date).format('YYYY-MM-DD') === tomorrow && now.hour() >= 20) {
       req.log.warn('edit_bulk_booking_time_restriction', { bookingid, bookingDate: booking.date, role: 'smilesAdmin' });
       return res.status(403).send({
         message: "You can't edit tomorrow's booking after 8:00 PM today."
