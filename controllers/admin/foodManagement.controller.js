@@ -18,7 +18,7 @@ import {
 } from '../../config/constants.js';
 import { v4 as uuidv4 } from 'uuid';
 import database from '../../config/database.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import Sequelize, { Op,  fn, col } from 'sequelize';
 import ApiError from '../../utils/ApiError.js';
 import {
@@ -245,7 +245,7 @@ export const fetchFoodBookings = async (req, res) => {
     cardno = (await findCardByMobno(mobno)).cardno;
   }
 
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
   const bookings = await FoodDb.findAll({
     attributes: [
@@ -512,8 +512,7 @@ export const fetchBulkBookings = async (req, res) => {
     if (cardno) cardWhereClause.cardno = cardno;
     if (mobno) cardWhereClause.mobno = mobno;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0); // ensure only date part is considered
+    const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
     const bookings = await BulkFoodBooking.findAll({
       where: {
@@ -657,11 +656,10 @@ export const updatePlateIssued = async (req, res) => {
 
     // Ensure booking.date is treated as a Date object
     const bookingDate = new Date(booking.date);
-    const today = new Date();
 
     // Compare only dates (ignoring time)
     const bookingDateStr = bookingDate.toISOString().slice(0, 10);
-    const todayStr = today.toISOString().slice(0, 10);
+    const todayStr = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
     if (bookingDateStr !== todayStr) {
       req.log.warn('update_plate_issued_wrong_date', { bookingid, bookingDate: bookingDateStr, today: todayStr });

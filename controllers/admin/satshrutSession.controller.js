@@ -1,4 +1,5 @@
 import { Op, Sequelize } from 'sequelize';
+import moment from 'moment-timezone';
 import SatshrutSession from '../../models/satshrut_sessions.model.js';
 import SatshrutConfig from '../../models/satshrut_config.model.js';
 import UtsavDb from '../../models/utsav_db.model.js';
@@ -903,7 +904,7 @@ export const update17thConfig = async (req, res) => {
 
 export const getTodaySession = async (req, res) => {
   const dateParam = req.query.date;
-  const targetDate = dateParam || new Date().toISOString().split('T')[0];
+  const targetDate = dateParam || moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   const slot = req.query.slot;
 
   // ── 0. Handle 17th Monthly Morning Session ──────────────────────────────────
