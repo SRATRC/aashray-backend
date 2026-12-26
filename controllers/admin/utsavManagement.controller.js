@@ -1589,7 +1589,7 @@ export const fetchAllPackages = async (req, res) => {
         ON up.utsavid = u.id
      LEFT JOIN utsav_booking ub 
         ON up.id = ub.packageid
-     WHERE up.start_date > CURRENT_DATE
+     WHERE up.start_date > DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))
      GROUP BY 
         up.id,
         up.utsavid,
