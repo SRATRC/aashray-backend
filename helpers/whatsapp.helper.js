@@ -3,7 +3,7 @@ import Sequelize from "sequelize";
 import { Op } from 'sequelize';
 import { CardDb, Transactions, UtsavDb, UtsavPackagesDb, ShibirDb, FoodDb, BulkFoodBooking } from "../models/associations.js";
 import moment from "moment-timezone";
-import { TYPE_ADHYAYAN, TYPE_TRAVEL, TYPE_ROOM, TYPE_UTSAV, RESEARCH_CENTRE, TYPE_FOOD, STATUS_RESIDENT, ROOM_STATUS_CHECKEDIN, ROOM_STATUS_CHECKEDOUT, ROOM_STATUS_PENDING_CHECKIN, STATUS_ADMIN_CANCELLED, STATUS_APPROVED, STATUS_AWAITING_CONFIRMATION, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_CREDITED, STATUS_GUEST, STATUS_PAYMENT_PENDING, STATUS_PENDING, STATUS_PROCEED_FOR_PAYMENT, STATUS_SEATSFULL_CANCELLED, STATUS_WAITING, STATUS_WRONGFORM_CANCELLED } from "../config/constants.js";
+import { TYPE_ADHYAYAN, TYPE_TRAVEL, TYPE_ROOM, TYPE_UTSAV, RESEARCH_CENTRE, TYPE_FOOD, STATUS_RESIDENT, ROOM_STATUS_CHECKEDIN, ROOM_STATUS_CHECKEDOUT, ROOM_STATUS_PENDING_CHECKIN, STATUS_ADMIN_CANCELLED, STATUS_APPROVED, STATUS_AWAITING_CONFIRMATION, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_CREDITED, STATUS_GUEST, STATUS_PAYMENT_PENDING, STATUS_PENDING, STATUS_PROCEED_FOR_PAYMENT, STATUS_SEATSFULL_CANCELLED, STATUS_WAITING, STATUS_WRONGFORM_CANCELLED, HOLD_REASON } from "../config/constants.js";
 import { sendWhatsAppMessage } from "../utils/sendWhatsAppMessage.js";
 import { formatWhatsAppPhone } from "../utils/phoneFormatter.js";
 import logger from "../config/logger.js";
@@ -585,6 +585,8 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
             : moment(b.checkout).format("DD-MM-YYYY")))
         : "";
       const roomTypeStr = (b.roomtype || "").toLowerCase().includes("nac") ? "non-ac" : "ac";
+      // A longer stay waits for staff to approve it, not for a free bed.
+      const waitingText = b.hold_reason === HOLD_REASON.ROLLING_WINDOW_LIMIT ? "awaiting confirmation" : "waiting";
 
       const bookingId = String(b.bookingid || b.bookingId || b.id || "");
 
@@ -617,7 +619,7 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
 
           if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_gu_b_w";
-            bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
+            bodyParams = [bookerName, checkinFormatted, checkoutFormatted, waitingText, roomTypeStr];
           } else if (statusNormalized === STATUS_PENDING) {
             template = isNRI ? "bn_sha_gu_b_ppg_nri" : "bn_sha_gu_b_ppg";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];
@@ -634,7 +636,7 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
 
           if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_gu_f_wg";
-            bodyParams = [attendeeName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
+            bodyParams = [attendeeName, checkinFormatted, checkoutFormatted, waitingText, roomTypeStr];
           } else if (statusNormalized === STATUS_PENDING) {
             template = "bn_sha_gu_f_pp";
             bodyParams = [attendeeName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];
@@ -647,7 +649,7 @@ export async function sendRoomWhatsApp(user, roomBookingDetails = [], bookedForU
 
           if (statusNormalized === STATUS_WAITING) {
             template = "bn_sha_s_b_w";
-            bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "waiting", roomTypeStr];
+            bodyParams = [bookerName, checkinFormatted, checkoutFormatted, waitingText, roomTypeStr];
           } else if (statusNormalized === STATUS_PENDING) {
             template = isNRI ? "bn_sha_s_b_ppg_nri" : "bn_sha_s_b_ppg";
             bodyParams = [bookerName, checkinFormatted, checkoutFormatted, "payment pending", roomTypeStr];

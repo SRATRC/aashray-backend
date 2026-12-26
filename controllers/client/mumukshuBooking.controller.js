@@ -454,7 +454,7 @@ async function book(
       break;
 
     case TYPE_FLAT:
-      const flatResult = await bookFlat(data, t, user);
+      const flatResult = await bookFlat(body, data, t, user);
       amount += flatResult.amount;
       setBookingIdMap(userBookingIdMap, TYPE_FLAT, flatResult.userBookingIds);
       break;
@@ -539,7 +539,9 @@ async function bookRoom(body, data, t, user, utsav) {
     mumukshuGroup,
     t,
     user,
-    utsav
+    utsav,
+    undefined,
+    body.extra_stay_reason
   );
   return result;
 }
@@ -639,7 +641,7 @@ async function checkTravelAvailability(data) {
   };
 }
 
-async function bookFlat(data, t, user) {
+async function bookFlat(body, data, t, user) {
   const { checkin_date, checkout_date, mumukshus } = data.details;
 
   if (!checkout_date) {
@@ -652,7 +654,9 @@ async function bookFlat(data, t, user) {
     mumukshus,
     user,
     t,
-    false
+    false,
+    undefined,
+    body.extra_stay_reason
   );
   return {
     amount: result.amount,

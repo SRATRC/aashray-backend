@@ -622,6 +622,10 @@ async function assertRoomAvailableForMove(booking, roomno, movingIds, t) {
   }
 }
 
+// What the member typed when asked why they need to stay longer. Older apps send nothing.
+const cleanReason = (reason) =>
+  typeof reason === 'string' ? reason.trim().slice(0, 255) || undefined : undefined;
+
 export async function bookRoomForMumukshus(
   checkin_date,
   checkout_date,
@@ -629,7 +633,8 @@ export async function bookRoomForMumukshus(
   t,
   user,
   utsav,
-  log = logger
+  log = logger,
+  extraStayReason = null
 ) {
   requireMumukshuGroup(mumukshuGroup);
   const mumukshus = mumukshuGroup.flatMap(
@@ -690,7 +695,9 @@ export async function bookRoomForMumukshus(
         updatedBy,
         t,
         holdReason || HOLD_REASON.UNKNOWN,
-        holdReasonMeta
+        holdReason === HOLD_REASON.ROLLING_WINDOW_LIMIT
+          ? { ...holdReasonMeta, userReason: cleanReason(extraStayReason) }
+          : holdReasonMeta
       );
       userBookingIds[card.cardno].push(result.bookingId);
     } else if (nights == 0) {
@@ -821,7 +828,7 @@ export function roomCharge(roomtype) {
   return roomtype == 'nac' ? NAC_ROOM_PRICE : AC_ROOM_PRICE;
 }
 
-async function getManualRCBlockForFlat(checkin, checkout) {
+export async function getManualRCBlockForFlat(checkin, checkout) {
   // Find active utsavs at RC (widened by 1 day so utsav auto-block checkout is covered)
   const activeUtsavsAtRC = await UtsavDb.findAll({
     where: {
@@ -870,7 +877,8 @@ export async function bookFlatForMumukshus(
   user,
   t,
   createOrder = true,
-  log = logger
+  log = logger,
+  extraStayReason = null
 ) {
   log.info('flat_booking_start', {
     startDay,
@@ -925,7 +933,7 @@ export async function bookFlatForMumukshus(
       user.cardno,
       t,
       false,
-      capByCard.get(mumukshu),
+      { ...capByCard.get(mumukshu), userReason: cleanReason(extraStayReason) },
       manualRCBlock
     );
     amount += booking.discountedAmount;
@@ -965,7 +973,7 @@ export async function createFlatBooking(
 
   let status = STATUS_PAYMENT_PENDING;
 
-  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno);
+  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno, t);
   if (mumukshuIsFlatOwner) {
     status = ROOM_STATUS_PENDING_CHECKIN;
   }
@@ -989,7 +997,8 @@ export async function createFlatBooking(
     holdReason = HOLD_REASON.ROLLING_WINDOW_LIMIT;
     holdReasonMeta = {
       windowNights: capResult.windowNights,
-      limit: ROLLING_WINDOW_NIGHT_LIMIT
+      limit: ROLLING_WINDOW_NIGHT_LIMIT,
+      userReason: capResult.userReason
     };
   }
 
@@ -1035,13 +1044,14 @@ export async function createFlatBooking(
   return { t, discountedAmount, bookingId };
 }
 
-async function isMumukshuFlatOwner(cardno, flatno) {
+export async function isMumukshuFlatOwner(cardno, flatno, t = null) {
   const flat = await FlatDb.findOne({
     attributes: ['flatno'],
     where: {
       owner: cardno,
       flatno: flatno
-    }
+    },
+    transaction: t
   });
 
   return flat ? true : false;
