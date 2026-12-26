@@ -96,7 +96,7 @@ export const wifiRecord = async (req, res) => {
   const replacements = {};
 
   if (startDate && endDate) {
-    whereClause += ' AND DATE(wp.updatedAt) BETWEEN :startDate AND :endDate';
+    whereClause += " AND DATE(CONVERT_TZ(wp.updatedAt, '+00:00', '+05:30')) BETWEEN :startDate AND :endDate";
     replacements.startDate = startDate;
     replacements.endDate = endDate;
   }
@@ -1093,8 +1093,8 @@ export const exportPortalWifiCodes = async (req, res) => {
     } else if (startDate && endDate) {
       whereClause.reviewed_at = {
         [Op.between]: [
-          new Date(startDate + 'T00:00:00.000Z'),
-          new Date(endDate + 'T23:59:59.999Z')
+          new Date(startDate + 'T00:00:00.000+05:30'),
+          new Date(endDate + 'T23:59:59.999+05:30')
         ]
       };
     }

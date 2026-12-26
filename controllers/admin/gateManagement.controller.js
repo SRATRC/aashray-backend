@@ -13,7 +13,7 @@ import {
 import database from '../../config/database.js';
 import ApiError from '../../utils/ApiError.js';
 import Sequelize from 'sequelize';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import {
   isLegacyListRequest,
   escapeLike,
@@ -370,7 +370,7 @@ export const gateRecord = async (req, res) => {
   const endDate = req.query.end_date;
 
   if (startDate || endDate) {
-    const parse = (d) => moment(String(d), 'YYYY-MM-DD', true);
+    const parse = (d) => moment.tz(String(d), 'YYYY-MM-DD', true, 'Asia/Kolkata');
     if (
       (startDate && !parse(startDate).isValid()) ||
       (endDate && !parse(endDate).isValid())

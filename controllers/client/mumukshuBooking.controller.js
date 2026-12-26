@@ -57,7 +57,7 @@ import {
 import { attachUserContext } from '../../middleware/Logger.js';
 import database from '../../config/database.js';
 import ApiError from '../../utils/ApiError.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import {
   ShibirBookingDb,
   TravelDb,
@@ -608,7 +608,7 @@ async function checkFoodAvailability(body, data, user, utsav) {
 
 async function checkTravelAvailability(data) {
   const { date, mumukshuGroup } = data.details;
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   if (date < today) {
     throw new ApiError(400, ERR_INVALID_DATE);
   }

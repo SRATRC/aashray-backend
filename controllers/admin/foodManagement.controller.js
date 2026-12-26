@@ -18,7 +18,7 @@ import {
 } from '../../config/constants.js';
 import { v4 as uuidv4 } from 'uuid';
 import database from '../../config/database.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import Sequelize, { Op,  fn, col } from 'sequelize';
 import ApiError from '../../utils/ApiError.js';
 import {
@@ -33,7 +33,6 @@ import { sendUnifiedWhatsApp } from '../../helpers/whatsapp.helper.js';
 import { sendWhatsAppMessage } from '../../utils/sendWhatsAppMessage.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import { getTappDailyAayambilCounts, getVendorFoodSummary } from '../../utils/customFormActions.js';
-
 
 export const issuePlate = async (req, res) => {
   const t = await database.transaction();
@@ -245,7 +244,7 @@ export const fetchFoodBookings = async (req, res) => {
     cardno = (await findCardByMobno(mobno)).cardno;
   }
 
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
   const bookings = await FoodDb.findAll({
     attributes: [
@@ -394,23 +393,12 @@ export const bulkBooking = async (req, res) => {
 
   // Time restriction for smilesAdmin role
   if (req.roles?.includes('smilesAdmin')) {
-    const bookingDate = new Date(date);
-    const now = new Date();
-
-    const tomorrow = new Date();
-    tomorrow.setDate(now.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0);
-
-    const cutoff = new Date();
-    cutoff.setHours(11, 0, 0, 0); // today 11:00 AM
-
-    if (
-      bookingDate.toDateString() === tomorrow.toDateString() &&
-      now > cutoff
-    ) {
+    // Closed from 11 AM Indian time the day before the meal, and it stays closed.
+    const cutoff = moment.tz(date, 'Asia/Kolkata').subtract(1, 'day').hour(11);
+    if (moment().isSameOrAfter(cutoff)) {
       req.log.warn('bulk_food_booking_time_restriction', { date, role: 'smilesAdmin' });
       return res.status(403).send({
-        message: "You can't book food for tomorrow after 11:00 AM today."
+        message: "Meals must be booked by 11:00 AM the day before."
       });
     }
   }
@@ -512,8 +500,7 @@ export const fetchBulkBookings = async (req, res) => {
     if (cardno) cardWhereClause.cardno = cardno;
     if (mobno) cardWhereClause.mobno = mobno;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0); // ensure only date part is considered
+    const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
     const bookings = await BulkFoodBooking.findAll({
       where: {
@@ -559,20 +546,10 @@ export const editBulkBooking = async (req, res) => {
 
   // Time restriction logic for smilesAdmin
   if (req.roles?.includes('smilesAdmin')) {
-    const bookingDate = new Date(booking.date); // date stored in DB
-    const now = new Date();
-
-    const tomorrow = new Date();
-    tomorrow.setDate(now.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0); // reset to midnight
-
-    const cutoff = new Date();
-    cutoff.setHours(20, 0, 0, 0); // today 8:00 PM
-
-    if (
-      bookingDate.toDateString() === tomorrow.toDateString() &&
-      now > cutoff
-    ) {
+    // Only tomorrow's booking closes; changes on the day itself stay open.
+    const now = moment().tz('Asia/Kolkata');
+    const tomorrow = now.clone().add(1, 'day').format('YYYY-MM-DD');
+    if (moment.utc(booking.date).format('YYYY-MM-DD') === tomorrow && now.hour() >= 20) {
       req.log.warn('edit_bulk_booking_time_restriction', { bookingid, bookingDate: booking.date, role: 'smilesAdmin' });
       return res.status(403).send({
         message: "You can't edit tomorrow's booking after 8:00 PM today."
@@ -657,11 +634,10 @@ export const updatePlateIssued = async (req, res) => {
 
     // Ensure booking.date is treated as a Date object
     const bookingDate = new Date(booking.date);
-    const today = new Date();
 
     // Compare only dates (ignoring time)
     const bookingDateStr = bookingDate.toISOString().slice(0, 10);
-    const todayStr = today.toISOString().slice(0, 10);
+    const todayStr = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
     if (bookingDateStr !== todayStr) {
       req.log.warn('update_plate_issued_wrong_date', { bookingid, bookingDate: bookingDateStr, today: todayStr });

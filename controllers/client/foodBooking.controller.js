@@ -5,7 +5,7 @@ import { MSG_CANCEL_SUCCESSFUL } from '../../config/constants.js';
 import { attachUserContext } from '../../middleware/Logger.js';
 import ApiError from '../../utils/ApiError.js';
 import database from '../../config/database.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 
 const mealTimes = {
   breakfast: '7:45 AM - 8:45 AM',
@@ -37,7 +37,7 @@ export const FetchFoodBookings = async (req, res) => {
     pageSize
   });
 
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
   const isSelf = bookedFor === 'self';
   const isGuest = !isNaN(Number(bookedFor));
@@ -219,7 +219,7 @@ export const fetchMenu = async (req, res) => {
     attributes: ['date', 'breakfast', 'lunch', 'dinner'],
     where: {
       date: {
-        [Sequelize.Op.gte]: moment().format('YYYY-MM-DD')
+        [Sequelize.Op.gte]: moment().tz('Asia/Kolkata').format('YYYY-MM-DD')
       }
     },
     order: [['date', 'ASC']]
