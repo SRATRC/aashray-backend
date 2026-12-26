@@ -11,7 +11,7 @@ import {
 import { Op, QueryTypes, fn, col } from 'sequelize';
 import database from '../../config/database.js';
 import XLSX from 'xlsx';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import { getCreditTransactionsByCard } from '../../helpers/transactions.helper.js';
 
 const FOOD_CATEGORIES = ['food', 'breakfast', 'lunch', 'dinner'];
@@ -29,7 +29,7 @@ export const fetchCompletedTransactions = async (req, res) => {
   };
 
   if (startDate && endDate) {
-    dateFilter = 'AND DATE(t.createdAt) BETWEEN :startDate AND :endDate';
+    dateFilter = "AND DATE(CONVERT_TZ(t.createdAt, '+00:00', '+05:30')) BETWEEN :startDate AND :endDate";
     replacements.startDate = startDate;
     replacements.endDate = endDate;
   }
@@ -140,7 +140,7 @@ export const fetchPendingTransactions = async (req, res) => {
   };
 
   if (startDate && endDate) {
-    dateFilter = 'AND DATE(t.createdAt) BETWEEN :startDate AND :endDate';
+    dateFilter = "AND DATE(CONVERT_TZ(t.createdAt, '+00:00', '+05:30')) BETWEEN :startDate AND :endDate";
     replacements.startDate = startDate;
     replacements.endDate = endDate;
   }
@@ -228,7 +228,7 @@ export const fetchAllCreditTransactions = async (req, res) => {
   };
 
   if (startDate && endDate) {
-    dateFilter = 'AND DATE(t.updatedAt) BETWEEN :startDate AND :endDate';
+    dateFilter = "AND DATE(CONVERT_TZ(t.updatedAt, '+00:00', '+05:30')) BETWEEN :startDate AND :endDate";
     replacements.startDate = startDate;
     replacements.endDate = endDate;
   }
@@ -462,8 +462,9 @@ export const fetchAllSettlements = async (req, res) => {
   try {
     const whereClause = {};
     if (startDate && endDate) {
+      // Razorpay's file has Indian times, and they are saved as they are.
       whereClause.cerated_at = {
-        [Op.between]: [new Date(startDate), new Date(endDate)]
+        [Op.between]: [`${startDate} 00:00:00`, `${endDate} 23:59:59`]
       };
     }
 
@@ -506,6 +507,7 @@ export const fetchAllSettlements = async (req, res) => {
     // Step 3: Merge recon data into settlements
     const enrichedSettlements = settlements.map((s) => ({
       ...s,
+      cerated_at: moment.utc(s.cerated_at).format('YYYY-MM-DD HH:mm:ss'),
       fees: reconMap[s.id]?.totalFees || 0,
       tax: reconMap[s.id]?.totalTax || 0
     }));
@@ -818,7 +820,7 @@ export const fetchAllDebitTransactions = async (req, res) => {
   };
 
   if (startDate && endDate) {
-    dateFilter = 'AND DATE(t.createdAt) BETWEEN :startDate AND :endDate';
+    dateFilter = "AND DATE(CONVERT_TZ(t.createdAt, '+00:00', '+05:30')) BETWEEN :startDate AND :endDate";
     replacements.startDate = startDate;
     replacements.endDate = endDate;
   }

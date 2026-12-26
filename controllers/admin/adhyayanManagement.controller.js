@@ -59,7 +59,7 @@ import {
 import Sequelize, { QueryTypes } from 'sequelize';
 import database from '../../config/database.js';
 import ApiError from '../../utils/ApiError.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 
 export const createAdhyayan = async (req, res) => {
   const {
@@ -576,7 +576,7 @@ export const updateAdhyayan = async (req, res) => {
 
 export const adhyayanWaitlist = async (req, res) => {
   req.log.info('fetch_adhyayan_waitlist_start');
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
   const data = await database.query(
     `SELECT t1.bookingid, t1.shibir_id, t1.bookedby, t1.status, t2.id, t2.name, t2.speaker, 
@@ -600,7 +600,7 @@ export const adhyayanWaitlist = async (req, res) => {
 
 export const adhyayanPendinglist = async (req, res) => {
   req.log.info('fetch_adhyayan_pendinglist_start');
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
   const data = await database.query(
     `SELECT t1.bookingid, t1.shibir_id, t1.bookedby, t1.status, t2.id, t2.name, t2.speaker, 

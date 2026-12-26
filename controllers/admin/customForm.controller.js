@@ -8,6 +8,7 @@ import { sendCoordinatorOtp } from '../../helpers/sendCoordinatorOtp.js';
 import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import sendMail from '../../utils/sendMail.js';
 import crypto from 'crypto';
+import moment from 'moment-timezone';
 import Sequelize from 'sequelize';
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://aashray.vitraagvigyaan.org';
@@ -2010,7 +2011,7 @@ function validateDateConstraints(fields, responses) {
                 };
 
                 const getISTHour = (d) => {
-                    const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false });
+                    const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' });
                     return parseInt(formatter.format(d), 10);
                 };
 
@@ -2470,7 +2471,7 @@ export const getDepartmentEvents = async (req, res) => {
         throw new ApiError(403, 'You do not have access to this department');
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
 
     if (cleanDept.includes('utsav')) {
         const utsavs = await UtsavDb.findAll({

@@ -20,6 +20,7 @@ import { formatWhatsAppPhone } from '../../utils/phoneFormatter.js';
 import ApiError from '../../utils/ApiError.js';
 import Sequelize from 'sequelize';
 import crypto from 'crypto';
+import moment from 'moment-timezone';
 
 export async function sendOtp(
   req,
@@ -81,7 +82,7 @@ export async function sendOtp(
 
         event_date: {
           [Sequelize.Op.gte]:
-            new Date(new Date().setHours(0, 0, 0, 0)),
+            moment().tz('Asia/Kolkata').format('YYYY-MM-DD'),
         },
       },
     });
@@ -403,7 +404,7 @@ export async function
 
         event_date: {
           [Sequelize.Op.gte]:
-            new Date(new Date().setHours(0, 0, 0, 0)),
+            moment().tz('Asia/Kolkata').format('YYYY-MM-DD'),
         },
       },
     });

@@ -1,3 +1,4 @@
+import { getClosedPeriods } from '../../helpers/closedDates.helper.js';
 import {
   TYPE_ROOM,
   ERR_BOOKING_NOT_FOUND,
@@ -26,6 +27,11 @@ import Sequelize from 'sequelize';
 import moment from 'moment-timezone';
 import { sendRoomStatusChangeWhatsApp, sendFlatStatusChangeWhatsApp, sendUnifiedWhatsApp } from '../../helpers/whatsapp.helper.js';
 
+
+export const ClosedDates = async (req, res) => {
+  const data = await getClosedPeriods(req.user.cardno);
+  return res.status(200).send({ data });
+};
 
 export const ViewAllBookings = async (req, res) => {
   attachUserContext(req);

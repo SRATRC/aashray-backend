@@ -68,7 +68,7 @@ import { validateCard } from '../../helpers/card.helper.js';
 import { baseGender } from '../../helpers/roomBooking.helper.js';
 import Transactions from '../../models/transactions.model.js';
 import database from '../../config/database.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import getDates from '../../utils/getDates.js';
 import ApiError from '../../utils/ApiError.js';
 import XLSX from 'xlsx';
@@ -1589,7 +1589,7 @@ export const fetchAllPackages = async (req, res) => {
         ON up.utsavid = u.id
      LEFT JOIN utsav_booking ub 
         ON up.id = ub.packageid
-     WHERE up.start_date > CURRENT_DATE
+     WHERE up.start_date > DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))
      GROUP BY 
         up.id,
         up.utsavid,
@@ -3468,7 +3468,7 @@ export const reallotBed = async (req, res) => {
 
   const cleanTargetCard = String(to_cardno).trim();
   const cleanRoom = String(roomno).trim();
-  const nowStr = new Date().toLocaleString();
+  const nowStr = moment().tz('Asia/Kolkata').format('D MMM YYYY, h:mm A');
   const updatedBy = req.user?.username || 'admin';
   if (isBlockedBed(await fetchUtsavBlockedBeds(utsavid), cleanRoom)) {
     throw new ApiError(409, `${cleanRoom} is blocked during this Utsav`);
@@ -3784,7 +3784,7 @@ export const swapBeds = async (req, res) => {
         throw new ApiError(400, `Cannot swap beds between different genders (${nameA}: ${genderA}, ${nameB}: ${genderB})`);
       }
 
-      const nowStr = new Date().toLocaleString();
+      const nowStr = moment().tz('Asia/Kolkata').format('D MMM YYYY, h:mm A');
 
       // Perform the mutual swap atomically
       await bookingA.update({
@@ -3817,7 +3817,7 @@ export const swapBeds = async (req, res) => {
       }
 
       const cleanTargetRoom = String(target_roomno).trim();
-      const nowStr = new Date().toLocaleString();
+      const nowStr = moment().tz('Asia/Kolkata').format('D MMM YYYY, h:mm A');
 
       // Vacancy check: ensure no other confirmed booking already occupies this bed
       const existingOccupant = await UtsavBooking.findOne({

@@ -28,7 +28,9 @@ import {
   TYPE_FLAT,
   TYPE_TRAVEL,
   MSG_BOOKING_WAITING,
-  BOOKING_STATUS_PENDING
+  BOOKING_STATUS_PENDING,
+  STATUS_WAITING,
+  HOLD_REASON
 } from '../../config/constants.js';
 import {
   calculateNights,
@@ -42,10 +44,12 @@ import {
   setWaitingBookingCountMap
 } from '../helper.js';
 import {
+  checkEachPerson,
   checkRoomAvailabilityForMumukshus,
   checkRoomAlreadyBooked,
   bookRoomForMumukshus,
   bookFlatForMumukshus,
+  getManualRCBlockForFlat,
   roomCharge
 } from '../../helpers/roomBooking.helper.js';
 import {
@@ -375,7 +379,7 @@ async function book(
 
   switch (data.booking_type) {
     case TYPE_ROOM:
-      const roomResult = await bookRoom(data, t, user, utsav);
+      const roomResult = await bookRoom(body, data, t, user, utsav);
       amount += roomResult.amount;
       setBookingIdMap(userBookingIdMap, TYPE_ROOM, roomResult.userBookingIds);
       break;
@@ -416,7 +420,7 @@ async function book(
       break;
 
     case TYPE_FLAT:
-      const flatResult = await bookFlat(data, t, user);
+      const flatResult = await bookFlat(body, data, t, user);
       amount += flatResult.amount;
       setBookingIdMap(userBookingIdMap, TYPE_FLAT, flatResult.userBookingIds);
       break;
@@ -433,7 +437,7 @@ async function validate(body, user, data, utsav, response) {
 
   switch (data.booking_type) {
     case TYPE_ROOM:
-      response.roomDetails = await checkRoomAvailability(data, user, utsav);
+      response.roomDetails = await checkRoomAvailability(body, data, user, utsav);
       totalCharge += response.roomDetails.reduce(
         (partialSum, room) => partialSum + room.charge,
         0
@@ -474,7 +478,7 @@ async function validate(body, user, data, utsav, response) {
       break;
 
     case TYPE_FLAT:
-      response.flatDetails = await checkFlatAvailability(data, user);
+      response.flatDetails = await checkFlatAvailability(body, data, user);
       totalCharge += response.flatDetails.reduce(
         (partialSum, flat) => partialSum + flat.charge,
         0
@@ -489,17 +493,13 @@ async function validate(body, user, data, utsav, response) {
   return response;
 }
 
-async function checkRoomAvailability(data, user, utsav) {
+async function checkRoomAvailability(body, data, user, utsav) {
   const { checkin_date, checkout_date, guestGroup } = data.details;
-  const result = await checkRoomAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    guestGroup,
-    user,
-    utsav
-  );
+  const check = (groups) =>
+    checkRoomAvailabilityForMumukshus(checkin_date, checkout_date, groups, user, utsav);
 
-  return result;
+  // Only apps that can show an answer for each person ask for it.
+  return body.per_person ? checkEachPerson(guestGroup, check) : check(guestGroup);
 }
 
 async function bookUtsav(data, t, user) {
@@ -508,7 +508,7 @@ async function bookUtsav(data, t, user) {
   return result;
 }
 
-async function bookRoom(data, t, user, utsav) {
+async function bookRoom(body, data, t, user, utsav) {
   const { checkin_date, checkout_date, guestGroup } = data.details;
   const result = await bookRoomForMumukshus(
     checkin_date,
@@ -516,7 +516,9 @@ async function bookRoom(data, t, user, utsav) {
     guestGroup,
     t,
     user,
-    utsav
+    utsav,
+    undefined,
+    body.extra_stay_reason
   );
   return result;
 }
@@ -784,7 +786,7 @@ export const checkGuests = async (req, res) => {
   }
 };
 
-async function bookFlat(data, t, user) {
+async function bookFlat(body, data, t, user) {
   const { checkin_date, checkout_date, guests } = data.details;
 
   // Handle missing checkout_date
@@ -808,7 +810,9 @@ async function bookFlat(data, t, user) {
     guests,
     user,
     t,
-    false
+    false,
+    undefined,
+    body.extra_stay_reason
   );
   return {
     amount: result.amount,
@@ -816,9 +820,17 @@ async function bookFlat(data, t, user) {
   };
 }
 
-async function checkFlatAvailability(data, user) {
+function checkFlatAvailability(body, data, user) {
   const { checkin_date, checkout_date, guests } = data.details;
+  const check = ([group]) =>
+    checkFlatForGuests(checkin_date, checkout_date, group.mumukshus, user);
 
+  return body.per_person
+    ? checkEachPerson([{ mumukshus: guests }], check, 'guest')
+    : check([{ mumukshus: guests }]);
+}
+
+async function checkFlatForGuests(checkin_date, checkout_date, guests, user) {
   // Handle missing checkout_date
   if (!checkout_date) {
     throw new ApiError(400, 'checkout_date is required for flat booking');
@@ -848,21 +860,23 @@ async function checkFlatAvailability(data, user) {
 
   // Check if any guest already has a flat or room booking for these dates
   for (const guest of guests) {
+    const who = guests.length > 1 ? ` for ${guest}` : '';
     if (await checkFlatAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        `Flat already booked for ${guest} during selected dates`
+        `Flat already booked${who} during selected dates`
       );
     }
     if (await checkRoomAlreadyBooked(checkin_date, checkout_date, guest)) {
       throw new ApiError(
         400,
-        `Room already booked for ${guest} during selected dates`
+        `Room already booked${who} during selected dates`
       );
     }
   }
 
   const nights = await calculateNights(checkin_date, checkout_date);
+  const manualRCBlock = await getManualRCBlockForFlat(checkin_date, checkout_date);
   const flatDetails = [];
 
   // Preview the 9-night/30-day cap so this matches the actual booking outcome
@@ -879,6 +893,18 @@ async function checkFlatAvailability(data, user) {
   const tempUser = { ...user, credits: { ...user.credits } };
 
   for (const guest of guests) {
+    if (manualRCBlock) {
+      flatDetails.push({
+        guest,
+        flatno: flat.flatno,
+        nights,
+        charge: 0,
+        availableCredits: 0,
+        status: STATUS_WAITING,
+        holdReason: HOLD_REASON.RC_BLOCKED
+      });
+      continue;
+    }
     const cap = capByCard.get(guest);
     if (cap.exceeds) {
       flatDetails.push({

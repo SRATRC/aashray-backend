@@ -30,7 +30,7 @@ import {
 } from '../config/constants.js';
 import Sequelize from 'sequelize';
 import getDates from '../utils/getDates.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import ApiError from '../utils/ApiError.js';
 import BlockDates from '../models/block_dates.model.js';
 import sendMail from '../utils/sendMail.js';
@@ -135,7 +135,7 @@ export async function isFoodBooked(start_date, end_date, cardno) {
 }
 
 export function validateDate(start_date, end_date) {
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   const checkinDate = new Date(start_date);
   const checkoutDate = new Date(end_date);
   if (today > start_date || today > end_date || checkinDate > checkoutDate) {
@@ -893,9 +893,13 @@ export function isDateRangeOverlapping(start1, end1, start2, end2, boundaryAllow
 }
 
 export function isDateBlocked(blockedDate, startDate, endDate, boundaryAllowed) {
+  // A one-day block has no length, so a stay that may touch a block's edge would
+  // slip past it. Count its night.
+  const { checkin, checkout } = blockedDate;
+  const oneDayBlock = boundaryAllowed && checkin === checkout;
   return isDateRangeOverlapping(
-    blockedDate.checkin,
-    blockedDate.checkout,
+    checkin,
+    oneDayBlock ? moment(checkin).add(1, 'day').format('YYYY-MM-DD') : checkout,
     startDate,
     endDate,
     boundaryAllowed

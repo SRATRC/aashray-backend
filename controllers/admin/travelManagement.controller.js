@@ -51,7 +51,7 @@ import Sequelize, { QueryTypes } from 'sequelize';
 import database from '../../config/database.js';
 import sendMail from '../../utils/sendMail.js';
 import ApiError from '../../utils/ApiError.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import XLSX from 'xlsx';
 
 function normalizeExcelTime(value) {
@@ -356,7 +356,7 @@ tbg.coordinator_bookingid,
        t1.comments, t1.admin_comments, t1.status, t3.issuedto, t3.mobno, t3.center,
        COALESCE(tx.open_total, t2.amount) AS amount,
        tx.top_up_due AS topUpDue,
-       DATE(t2.updatedAt) as paymentDate, t2.status as paymentStatus, t3.res_status
+       DATE(CONVERT_TZ(t2.updatedAt, '+00:00', '+05:30')) as paymentDate, t2.status as paymentStatus, t3.res_status
       FROM travel_db t1
      LEFT JOIN (
       SELECT bookingid,

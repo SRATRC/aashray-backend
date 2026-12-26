@@ -1,6 +1,7 @@
 import {
   STATUS_WAITING,
   STATUS_AVAILABLE,
+  STATUS_NOT_AVAILABLE,
   ROOM_STATUS_CHECKEDIN,
   ROOM_STATUS_PENDING_CHECKIN,
   ERR_ROOM_FAILED_TO_BOOK,
@@ -29,6 +30,7 @@ import {
   RoomAllocationPriority,
   RoomBlock,
   RoomBooking,
+  CardDb,
   RoomDb,
   FlatBooking,
   FlatDb,
@@ -485,7 +487,7 @@ async function findRoomOfGender(
   return null;
 }
 
-function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId = null) {
+function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingIds = []) {
   return RoomBooking.findOne({
     attributes: ['bookingid', 'checkin', 'checkout'],
     where: {
@@ -493,7 +495,7 @@ function findClashingRoomBooking(roomno, checkin, checkout, t, excludeBookingId 
       checkout: { [Sequelize.Op.gt]: checkin },
       checkin: { [Sequelize.Op.lt]: checkout },
       status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] },
-      ...(excludeBookingId && { bookingid: { [Sequelize.Op.ne]: excludeBookingId } })
+      bookingid: { [Sequelize.Op.notIn]: excludeBookingIds }
     },
     transaction: t,
     lock: t.LOCK.UPDATE
@@ -527,7 +529,55 @@ async function lockRoomIfFree(roomno, checkin, checkout, t) {
   return clash ? null : room;
 }
 
-export async function assertRoomAvailableForMove(booking, roomno, t) {
+// The guests who already hold these rooms on any night of `booking`'s stay.
+export function findRoomBookingsInRooms(roomnos, booking) {
+  return RoomBooking.findAll({
+    attributes: ['bookingid', 'roomno', 'checkin', 'checkout', 'status'],
+    where: {
+      roomno: roomnos,
+      bookingid: { [Sequelize.Op.ne]: booking.bookingid },
+      checkin: { [Sequelize.Op.lt]: exclusiveCheckout(booking.checkin, booking.checkout) },
+      checkout: { [Sequelize.Op.gt]: booking.checkin },
+      status: { [Sequelize.Op.notIn]: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED] }
+    },
+    include: [{ model: CardDb, attributes: ['issuedto'] }],
+    order: [['checkin', 'ASC']]
+  });
+}
+
+// Checks every new room at once, so guests can trade rooms with each other.
+export async function assertRoomsAvailableForMove(bookings, newRooms, t) {
+  const moves = bookings
+    .map((booking) => ({ booking, roomno: newRooms.get(booking.bookingid) }))
+    .sort((a, b) => String(a.roomno).localeCompare(String(b.roomno)));
+
+  for (const [i, a] of moves.entries()) {
+    const sameRoom = moves.slice(i + 1).find(
+      (b) =>
+        a.roomno !== 'NA' &&
+        String(a.roomno).toLowerCase() === String(b.roomno).toLowerCase() &&
+        a.booking.checkin < exclusiveCheckout(b.booking.checkin, b.booking.checkout) &&
+        b.booking.checkin < exclusiveCheckout(a.booking.checkin, a.booking.checkout)
+    );
+    if (sameRoom) {
+      throw new ApiError(409, `Two guests cannot both move to room ${a.roomno}`);
+    }
+  }
+  // Lock every new room before the first check, so all checks see the same latest data.
+  await RoomDb.findAll({
+    attributes: ['roomno'],
+    where: { roomno: moves.map((m) => m.roomno).filter((roomno) => roomno !== 'NA') },
+    order: [['roomno', 'ASC']],
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  const movingIds = bookings.map((b) => b.bookingid);
+  for (const { booking, roomno } of moves) {
+    await assertRoomAvailableForMove(booking, roomno, movingIds, t);
+  }
+}
+
+async function assertRoomAvailableForMove(booking, roomno, movingIds, t) {
   if (!roomno) throw new ApiError(400, 'roomno is required');
   if (roomno === 'NA' || roomno === booking.roomno) return;
 
@@ -558,16 +608,12 @@ export async function assertRoomAvailableForMove(booking, roomno, t) {
     throw new ApiError(400, `Room ${roomno} is for ${roomSex === 'M' ? 'men' : 'women'}`);
   }
 
-  const clashCheckout =
-    booking.checkin === booking.checkout
-      ? moment(booking.checkin).add(1, 'day').format('YYYY-MM-DD')
-      : booking.checkout;
   const clash = await findClashingRoomBooking(
     roomno,
     booking.checkin,
-    clashCheckout,
+    exclusiveCheckout(booking.checkin, booking.checkout),
     t,
-    booking.bookingid
+    movingIds
   );
   if (clash) {
     throw new ApiError(
@@ -577,6 +623,10 @@ export async function assertRoomAvailableForMove(booking, roomno, t) {
   }
 }
 
+// What the member typed when asked why they need to stay longer. Older apps send nothing.
+const cleanReason = (reason) =>
+  typeof reason === 'string' ? reason.trim().slice(0, 255) || undefined : undefined;
+
 export async function bookRoomForMumukshus(
   checkin_date,
   checkout_date,
@@ -584,7 +634,8 @@ export async function bookRoomForMumukshus(
   t,
   user,
   utsav,
-  log = logger
+  log = logger,
+  extraStayReason = null
 ) {
   requireMumukshuGroup(mumukshuGroup);
   const mumukshus = mumukshuGroup.flatMap(
@@ -645,7 +696,9 @@ export async function bookRoomForMumukshus(
         updatedBy,
         t,
         holdReason || HOLD_REASON.UNKNOWN,
-        holdReasonMeta
+        holdReason === HOLD_REASON.ROLLING_WINDOW_LIMIT
+          ? { ...holdReasonMeta, userReason: cleanReason(extraStayReason) }
+          : holdReasonMeta
       );
       userBookingIds[card.cardno].push(result.bookingId);
     } else if (nights == 0) {
@@ -776,7 +829,7 @@ export function roomCharge(roomtype) {
   return roomtype == 'nac' ? NAC_ROOM_PRICE : AC_ROOM_PRICE;
 }
 
-async function getManualRCBlockForFlat(checkin, checkout) {
+export async function getManualRCBlockForFlat(checkin, checkout) {
   // Find active utsavs at RC (widened by 1 day so utsav auto-block checkout is covered)
   const activeUtsavsAtRC = await UtsavDb.findAll({
     where: {
@@ -825,7 +878,8 @@ export async function bookFlatForMumukshus(
   user,
   t,
   createOrder = true,
-  log = logger
+  log = logger,
+  extraStayReason = null
 ) {
   log.info('flat_booking_start', {
     startDay,
@@ -880,7 +934,7 @@ export async function bookFlatForMumukshus(
       user.cardno,
       t,
       false,
-      capByCard.get(mumukshu),
+      { ...capByCard.get(mumukshu), userReason: cleanReason(extraStayReason) },
       manualRCBlock
     );
     amount += booking.discountedAmount;
@@ -920,7 +974,7 @@ export async function createFlatBooking(
 
   let status = STATUS_PAYMENT_PENDING;
 
-  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno);
+  const mumukshuIsFlatOwner = await isMumukshuFlatOwner(cardno, flatno, t);
   if (mumukshuIsFlatOwner) {
     status = ROOM_STATUS_PENDING_CHECKIN;
   }
@@ -944,7 +998,8 @@ export async function createFlatBooking(
     holdReason = HOLD_REASON.ROLLING_WINDOW_LIMIT;
     holdReasonMeta = {
       windowNights: capResult.windowNights,
-      limit: ROLLING_WINDOW_NIGHT_LIMIT
+      limit: ROLLING_WINDOW_NIGHT_LIMIT,
+      userReason: capResult.userReason
     };
   }
 
@@ -990,16 +1045,68 @@ export async function createFlatBooking(
   return { t, discountedAmount, bookingId };
 }
 
-async function isMumukshuFlatOwner(cardno, flatno) {
+export async function isMumukshuFlatOwner(cardno, flatno, t = null) {
   const flat = await FlatDb.findOne({
     attributes: ['flatno'],
     where: {
       owner: cardno,
       flatno: flatno
-    }
+    },
+    transaction: t
   });
 
   return flat ? true : false;
+}
+
+// The preview already shows the name and the dates, so the reason leaves them out.
+const shortReason = (message) => {
+  if (/^Room already booked/.test(message)) return 'Already has a room on these dates';
+  if (/^Flat already booked/.test(message)) return 'Already has a flat on these dates';
+  if (/^Dates are blocked/.test(message)) return 'Closed on these dates';
+  const utsav = message.match(/^These dates are part of (.+), which you are attending/);
+  return utsav ? `At ${utsav[1]} on these dates` : message;
+};
+
+// Preview for a group: when someone cannot be booked, says who and why,
+// instead of one error for everyone. `check` is the same check that the booking uses.
+export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
+  try {
+    return await check(groups);
+  } catch (error) {
+    const people = (Array.isArray(groups) ? groups : []).flatMap(
+      (g) => g.mumukshus || g.guests || []
+    );
+    if (error.statusCode !== 400 || people.length < 2) throw error;
+
+    const refused = [];
+    const bookable = [];
+    for (const group of groups) {
+      const free = [];
+      for (const person of group.mumukshus || group.guests || []) {
+        try {
+          await check([{ ...group, mumukshus: [person] }]);
+          free.push(person);
+        } catch (e) {
+          if (e.statusCode !== 400) throw e;
+          refused.push({ [idKey]: person, reason: shortReason(e.message) });
+        }
+      }
+      if (free.length) bookable.push({ ...group, mumukshus: free });
+    }
+    // Closed or already booked is still told for each person. Only an error about the
+    // request itself (wrong dates, for example) stays one error.
+    const sameForAll = refused.every((r) => r.reason === error.message);
+    if (!refused.length || (!bookable.length && sameForAll)) throw error;
+    return [
+      ...(bookable.length ? await check(bookable) : []),
+      ...refused.map((r) => ({
+        ...r,
+        status: STATUS_NOT_AVAILABLE,
+        charge: 0,
+        availableCredits: 0
+      }))
+    ];
+  }
 }
 
 export async function checkRoomAvailabilityForMumukshus(

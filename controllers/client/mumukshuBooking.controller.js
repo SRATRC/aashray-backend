@@ -22,7 +22,8 @@ import {
   bookRoomForMumukshus,
   checkRoomAvailabilityForMumukshus,
   bookFlatForMumukshus,
-  checkFlatAvailabilityForMumukshus
+  checkFlatAvailabilityForMumukshus,
+  checkEachPerson
 } from '../../helpers/roomBooking.helper.js';
 import {
   bookAdhyayanForMumukshus,
@@ -56,7 +57,7 @@ import {
 import { attachUserContext } from '../../middleware/Logger.js';
 import database from '../../config/database.js';
 import ApiError from '../../utils/ApiError.js';
-import moment from 'moment';
+import moment from 'moment-timezone';
 import {
   ShibirBookingDb,
   TravelDb,
@@ -454,7 +455,7 @@ async function book(
       break;
 
     case TYPE_FLAT:
-      const flatResult = await bookFlat(data, t, user);
+      const flatResult = await bookFlat(body, data, t, user);
       amount += flatResult.amount;
       setBookingIdMap(userBookingIdMap, TYPE_FLAT, flatResult.userBookingIds);
       break;
@@ -470,7 +471,7 @@ async function validate(body, user, data, utsav, response) {
   let totalCharge = 0;
   switch (data.booking_type) {
     case TYPE_ROOM:
-      response.roomDetails = await checkRoomAvailability(data, user, utsav);
+      response.roomDetails = await checkRoomAvailability(body, data, user, utsav);
       totalCharge += response.roomDetails.reduce(
         (partialSum, room) => partialSum + room.charge,
         0
@@ -516,7 +517,7 @@ async function validate(body, user, data, utsav, response) {
       break;
 
     case TYPE_FLAT:
-      response.flatDetails = await checkFlatAvailability(data, user);
+      response.flatDetails = await checkFlatAvailability(body, data, user);
       totalCharge += response.flatDetails.reduce(
         (partialSum, flat) => partialSum + flat.charge,
         0
@@ -539,7 +540,9 @@ async function bookRoom(body, data, t, user, utsav) {
     mumukshuGroup,
     t,
     user,
-    utsav
+    utsav,
+    undefined,
+    body.extra_stay_reason
   );
   return result;
 }
@@ -578,17 +581,13 @@ async function bookUtsav(data, t, user) {
   return result;
 }
 
-async function checkRoomAvailability(data, user, utsav) {
+async function checkRoomAvailability(body, data, user, utsav) {
   const { checkin_date, checkout_date, mumukshuGroup } = data.details;
-  const result = await checkRoomAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    mumukshuGroup,
-    user,
-    utsav
-  );
+  const check = (groups) =>
+    checkRoomAvailabilityForMumukshus(checkin_date, checkout_date, groups, user, utsav);
 
-  return result;
+  // Only apps that can show an answer for each person ask for it.
+  return body.per_person ? checkEachPerson(mumukshuGroup, check) : check(mumukshuGroup);
 }
 
 async function checkFoodAvailability(body, data, user, utsav) {
@@ -609,7 +608,7 @@ async function checkFoodAvailability(body, data, user, utsav) {
 
 async function checkTravelAvailability(data) {
   const { date, mumukshuGroup } = data.details;
-  const today = moment().format('YYYY-MM-DD');
+  const today = moment().tz('Asia/Kolkata').format('YYYY-MM-DD');
   if (date < today) {
     throw new ApiError(400, ERR_INVALID_DATE);
   }
@@ -639,7 +638,7 @@ async function checkTravelAvailability(data) {
   };
 }
 
-async function bookFlat(data, t, user) {
+async function bookFlat(body, data, t, user) {
   const { checkin_date, checkout_date, mumukshus } = data.details;
 
   if (!checkout_date) {
@@ -652,7 +651,9 @@ async function bookFlat(data, t, user) {
     mumukshus,
     user,
     t,
-    false
+    false,
+    undefined,
+    body.extra_stay_reason
   );
   return {
     amount: result.amount,
@@ -660,20 +661,17 @@ async function bookFlat(data, t, user) {
   };
 }
 
-async function checkFlatAvailability(data, user) {
+async function checkFlatAvailability(body, data, user) {
   const { checkin_date, checkout_date, mumukshus } = data.details;
 
   if (!checkout_date) {
     throw new ApiError(400, 'checkout_date is required for flat booking');
   }
 
-  const result = await checkFlatAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    mumukshus,
-    user
-  );
-  return result;
+  const check = ([group]) =>
+    checkFlatAvailabilityForMumukshus(checkin_date, checkout_date, group.mumukshus, user);
+
+  return body.per_person ? checkEachPerson([{ mumukshus }], check) : check([{ mumukshus }]);
 }
 
 function validateFlatBookingConstraints(primary_booking, addons) {

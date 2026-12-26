@@ -60,10 +60,12 @@ import {
   sendUnifiedEmail
 } from '../helper.js';
 import {
-  assertRoomAvailableForMove,
+  assertRoomsAvailableForMove,
+  findRoomBookingsInRooms,
   bookDayVisit,
   checkRoomAlreadyBooked,
   createFlatBooking,
+  isMumukshuFlatOwner,
   createRoomBooking,
   fetchBlockedRoomnos,
   roomCharge,
@@ -107,6 +109,12 @@ import sequelize from '../../config/database.js';
 
 const CHECKOUT_DEADLINE = '11:00:00';
 const LATE_CHECKOUT_HALF = '15:00:00';
+const MOVABLE_STATUSES = [
+  STATUS_WAITING,
+  STATUS_PAYMENT_PENDING,
+  ROOM_STATUS_PENDING_CHECKIN,
+  ROOM_STATUS_CHECKEDIN
+];
 // Stays more than 14 days overdue are excluded from kiosk self-checkout
 // to prevent stale zombie bookings; staff handles them via the overdue report.
 const KIOSK_CHECKEDIN_LOOKBACK_DAYS = 14;
@@ -1273,41 +1281,7 @@ export const fetchFlatBookingsByCard = async (req, res) => {
   return res.status(200).send({ message: 'Fetched bookings', data: bookings });
 };
 
-export const updateRoomBooking = async (req, res) => {
-  const { bookingid, roomno } = req.body;
-
-  req.log.info('update_room_booking_start', { bookingid, roomno });
-
-  const t = await database.transaction();
-  req.transaction = t;
-
-  const booking = await RoomBooking.findOne({
-    include: [
-      {
-        model: CardDb,
-        attributes: ['issuedto', 'token', 'cardno', 'mobno', 'country']
-      }
-    ],
-    where: { bookingid },
-    transaction: t
-  });
-
-  if (!booking) {
-    req.log.warn('update_room_booking_not_found', { bookingid });
-    throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
-  }
-
-  await assertRoomAvailableForMove(booking, roomno, t);
-
-  await booking.update(
-    {
-      roomno,
-      ...(roomno !== 'NA' && { gender: bookingGender(baseGender(booking.gender), true, roomno) }),
-      updatedBy: req.user.username
-    },
-    { transaction: t }
-  );
-
+const notifyRoomChange = async (booking, roomno, log) => {
   sendDualUserNotifications({
     primary: {
       token: booking.CardDb.token,
@@ -1317,35 +1291,90 @@ export const updateRoomBooking = async (req, res) => {
     screen: '/bookings'
   });
 
-  await t.commit();
-  req.log.info('update_room_booking_success', { bookingid, oldRoomno: booking.roomno, newRoomno: roomno });
-
-  // --- Send WhatsApp notification for Room Number change ---
-  const phone = booking.CardDb?.mobno;
-  if (phone) {
-    try {
-      const formattedPhone = formatWhatsAppPhone(phone, booking.CardDb?.country);
-
-      const checkinFormatted = booking.checkin ? moment(booking.checkin).format("DD-MM-YYYY") : "";
-      const checkoutFormatted = booking.checkout ? moment(booking.checkout).format("DD-MM-YYYY") : "";
-
-      const components = [
+  const phone = booking.CardDb.mobno;
+  if (!phone) return;
+  try {
+    await sendWhatsAppMessage(
+      formatWhatsAppPhone(phone, booking.CardDb.country),
+      'room_number_updated',
+      [
         {
           type: 'body',
           parameters: [
             { type: 'text', text: booking.CardDb.issuedto || 'Mumukshu' },
             { type: 'text', text: roomno },
-            { type: 'text', text: checkinFormatted },
-            { type: 'text', text: checkoutFormatted }
+            { type: 'text', text: moment(booking.checkin).format('DD-MM-YYYY') },
+            { type: 'text', text: moment(booking.checkout).format('DD-MM-YYYY') }
           ]
         }
-      ];
-
-      await sendWhatsAppMessage(formattedPhone, 'room_number_updated', components);
-    } catch (waErr) {
-      console.error('Error sending WhatsApp room_number_updated message:', waErr.message || waErr);
-    }
+      ]
+    );
+  } catch (err) {
+    log.error('room_change_whatsapp_failed', { bookingid: booking.bookingid, error: err.message });
   }
+};
+
+// `moves` lets staff give this guest a taken room by moving the guests who hold it
+// to other rooms in the same step: [{ bookingid, roomno }].
+export const updateRoomBooking = async (req, res) => {
+  const { bookingid, roomno, moves = [] } = req.body;
+
+  req.log.info('update_room_booking_start', { bookingid, roomno, moves });
+
+  if (!Array.isArray(moves) || moves.some((m) => !m?.bookingid || !m?.roomno)) {
+    throw new ApiError(400, 'Each guest to move needs a booking and a new room');
+  }
+  const newRooms = new Map([...moves, { bookingid, roomno }].map((m) => [m.bookingid, m.roomno]));
+  if (newRooms.size !== moves.length + 1) {
+    throw new ApiError(400, 'A guest can be moved only once');
+  }
+
+  const t = await database.transaction();
+  req.transaction = t;
+
+  const bookings = await RoomBooking.findAll({
+    include: [
+      {
+        model: CardDb,
+        attributes: ['issuedto', 'token', 'cardno', 'mobno', 'country']
+      }
+    ],
+    where: { bookingid: [...newRooms.keys()] },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+
+  if (bookings.length !== newRooms.size) {
+    req.log.warn('update_room_booking_not_found', { bookingid });
+    throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
+  }
+  const booking = bookings.find((b) => b.bookingid === bookingid);
+  if (moves.length && !MOVABLE_STATUSES.includes(booking.status)) {
+    throw new ApiError(409, 'This booking has changed. Please open it again.');
+  }
+  const others = bookings.filter((b) => b.bookingid !== bookingid);
+  if (others.some((b) => b.roomno !== roomno || !MOVABLE_STATUSES.includes(b.status))) {
+    throw new ApiError(409, `The guests in room ${roomno} have changed. Please pick the room again.`);
+  }
+
+  await assertRoomsAvailableForMove(bookings, newRooms, t);
+
+  for (const booking of bookings) {
+    const newRoom = newRooms.get(booking.bookingid);
+    await booking.update(
+      {
+        roomno: newRoom,
+        ...(newRoom !== 'NA' && { gender: bookingGender(baseGender(booking.gender), true, newRoom) }),
+        updatedBy: req.user.username
+      },
+      { transaction: t }
+    );
+  }
+
+  await t.commit();
+  req.log.info('update_room_booking_success', { bookingid, roomno, moves });
+
+  await Promise.all(bookings.map((b) => notifyRoomChange(b, b.roomno, req.log)));
 
   return res.status(200).send({ message: MSG_UPDATE_SUCCESSFUL });
 };
@@ -1478,11 +1507,27 @@ export const availableRooms = async (req, res) => {
   const rooms = (await findAllRoomsUnfiltered(booking.roomtype, genders)).filter(
     (room) => !blockedRoomnos.includes(room.roomno)
   );
+  const taken = await findRoomBookingsInRooms(
+    rooms.map((room) => room.roomno),
+    booking
+  );
+  const data = rooms.map((room) => ({
+    ...room.toJSON(),
+    takenBy: taken
+      .filter((b) => b.roomno === room.roomno)
+      .map((b) => ({
+        bookingid: b.bookingid,
+        name: b.CardDb?.issuedto,
+        checkin: b.checkin,
+        checkout: b.checkout,
+        status: b.status
+      }))
+  }));
 
   req.log.info('available_rooms_success', { bookingid, roomtype: booking.roomtype, count: rooms.length });
   return res
     .status(200)
-    .send({ message: 'Fetched available rooms', data: rooms });
+    .send({ message: 'Fetched available rooms', data });
 };
 
 export const availableRoomsForDay = async (req, res) => {
@@ -2035,27 +2080,43 @@ async function attachLatestTransactions(bookings) {
   return bookings;
 }
 
+// Locks the booking, then the guest's and the payer's cards, so two approvals at once
+// cannot pay twice or spend the same credits. Cards are locked in the same sorted order
+// as in the night limit check, so requests cannot block each other.
+async function lockBookingWithCards(Model, bookingid, t) {
+  const booking = await Model.findOne({
+    where: { bookingid },
+    transaction: t,
+    lock: t.LOCK.UPDATE
+  });
+  if (!booking) return {};
+
+  const payer = booking.bookedBy || booking.cardno;
+  const cards = {};
+  for (const cardno of [...new Set([booking.cardno, payer])].sort()) {
+    cards[cardno] = await CardDb.findOne({
+      where: { cardno },
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+  }
+  booking.CardDb = cards[booking.cardno];
+  return { booking, payerCard: cards[payer] };
+}
+
 export const updateBookingStatus = async (req, res) => {
   const { bookingid, status, description } = req.body;
 
   req.log.info('update_room_booking_status_start', { bookingid, status });
 
-  const booking = await RoomBooking.findOne({
-    include: [
-      {
-        model: CardDb,
-        attributes: ['issuedto', 'token']
-      }
-    ],
-    where: { bookingid }
-  });
+  const t = await database.transaction();
+  req.transaction = t;
+
+  const { booking, payerCard } = await lockBookingWithCards(RoomBooking, bookingid, t);
   if (!booking) {
     req.log.warn('update_room_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
-
-  const t = await database.transaction();
-  req.transaction = t;
 
   const originalStatus = booking.status;
   let newStatus = originalStatus;
@@ -2078,7 +2139,8 @@ export const updateBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      const card = await validateCard(cardno);
+      const card = payerCard;
+      if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
       // cap for the occupant. Non-blocking: promotion proceeds; the warning is
@@ -2411,22 +2473,14 @@ export const updateFlatBookingStatus = async (req, res) => {
 
   req.log.info('update_flat_booking_status_start', { bookingid, status });
 
-  const booking = await FlatBooking.findOne({
-    include: [
-      {
-        model: CardDb,
-        attributes: ['issuedto', 'token']
-      }
-    ],
-    where: { bookingid }
-  });
+  const t = await database.transaction();
+  req.transaction = t;
+
+  const { booking, payerCard } = await lockBookingWithCards(FlatBooking, bookingid, t);
   if (!booking) {
     req.log.warn('update_flat_booking_status_not_found', { bookingid });
     throw new ApiError(404, ERR_BOOKING_NOT_FOUND);
   }
-
-  const t = await database.transaction();
-  req.transaction = t;
 
   const originalStatus = booking.status;
   let newStatus = originalStatus;
@@ -2449,7 +2503,8 @@ export const updateFlatBookingStatus = async (req, res) => {
       }
 
       const cardno = booking.bookedBy || booking.cardno;
-      const card = await validateCard(cardno);
+      const card = payerCard;
+      if (!card) throw new ApiError(404, ERR_CARD_NOT_FOUND);
 
       // Promotion commits these nights (excluded while waiting) → re-check the
       // cap for the occupant. Non-blocking: promotion proceeds; the warning is
@@ -2462,7 +2517,8 @@ export const updateFlatBookingStatus = async (req, res) => {
       });
 
       const rate = NAC_ROOM_PRICE; // a flat night costs the Non-AC room rate
-      const baseAmount = rate * booking.nights;
+      const ownFlat = await isMumukshuFlatOwner(booking.cardno, booking.flatno, t);
+      const baseAmount = ownFlat ? 0 : rate * booking.nights;
 
       let discount = 0;
       let finalAmount = baseAmount;
