@@ -487,6 +487,9 @@ export async function checkAdhyayanAvailabilityForMumukshus(
   return adhyayanDetails;
 }
 
+export const feedbackClosesAt = (end_date) =>
+  moment.tz(end_date, 'Asia/Kolkata').add(15, 'days').endOf('day');
+
 export async function validateFeedbackEligibility(cardno, shibir_id) {
   const adhyayan = await ShibirDb.findOne({
     where: { id: shibir_id }
@@ -508,9 +511,7 @@ export async function validateFeedbackEligibility(cardno, shibir_id) {
     throw new ApiError(400, ERR_ADHYAYAN_NOT_COMPLETED);
   }
 
-  // Check if more than 15 days have passed since adhyayan ended
-  const daysSinceEnd = now.diff(feedbackStartDate, 'days');
-  if (daysSinceEnd > 15) {
+  if (now.isAfter(feedbackClosesAt(adhyayan.end_date))) {
     throw new ApiError(
       400,
       'Feedback submission is only allowed within 15 days after the adhyayan ends'
