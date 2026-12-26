@@ -20,7 +20,7 @@ import {
   STATUS_WAITING,
   FEEDBACK_ELIGIBILITY_HOUR
 } from '../../config/constants.js';
-import { validateFeedbackEligibility } from '../../helpers/adhyayanBooking.helper.js';
+import { feedbackClosesAt, validateFeedbackEligibility } from '../../helpers/adhyayanBooking.helper.js';
 import { openAdhyayanSeat, sendAdhyayanBookingUpdateNotification, resetShibirAttendance } from '../../helpers/adhyayanBooking.helper.js';
 import { userCancelBooking } from '../../helpers/transactions.helper.js';
 import {
@@ -163,8 +163,7 @@ export const FetchBookedShibir = async (req, res) => {
       const feedbackStartDate = new Date(startDate);
       feedbackStartDate.setHours(FEEDBACK_ELIGIBILITY_HOUR, 0, 0, 0);
 
-      const feedbackEndDate = new Date(shibir.end_date);
-      feedbackEndDate.setDate(feedbackEndDate.getDate() + 15);
+      const feedbackEndDate = feedbackClosesAt(shibir.end_date).toDate();
 
       const existingFeedback = await AdhyayanFeedback.findOne({
         where: {
