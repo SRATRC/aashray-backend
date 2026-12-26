@@ -893,9 +893,13 @@ export function isDateRangeOverlapping(start1, end1, start2, end2, boundaryAllow
 }
 
 export function isDateBlocked(blockedDate, startDate, endDate, boundaryAllowed) {
+  // A one-day block has no length, so a stay that may touch a block's edge would
+  // slip past it. Count its night.
+  const { checkin, checkout } = blockedDate;
+  const oneDayBlock = boundaryAllowed && checkin === checkout;
   return isDateRangeOverlapping(
-    blockedDate.checkin,
-    blockedDate.checkout,
+    checkin,
+    oneDayBlock ? moment(checkin).add(1, 'day').format('YYYY-MM-DD') : checkout,
     startDate,
     endDate,
     boundaryAllowed

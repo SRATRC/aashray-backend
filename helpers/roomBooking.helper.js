@@ -1,6 +1,7 @@
 import {
   STATUS_WAITING,
   STATUS_AVAILABLE,
+  STATUS_NOT_AVAILABLE,
   ROOM_STATUS_CHECKEDIN,
   ROOM_STATUS_PENDING_CHECKIN,
   ERR_ROOM_FAILED_TO_BOOK,
@@ -1055,6 +1056,57 @@ export async function isMumukshuFlatOwner(cardno, flatno, t = null) {
   });
 
   return flat ? true : false;
+}
+
+// The preview already shows the name and the dates, so the reason leaves them out.
+const shortReason = (message) => {
+  if (/^Room already booked/.test(message)) return 'Already has a room on these dates';
+  if (/^Flat already booked/.test(message)) return 'Already has a flat on these dates';
+  if (/^Dates are blocked/.test(message)) return 'Closed on these dates';
+  const utsav = message.match(/^These dates are part of (.+), which you are attending/);
+  return utsav ? `At ${utsav[1]} on these dates` : message;
+};
+
+// Preview for a group: when someone cannot be booked, says who and why,
+// instead of one error for everyone. `check` is the same check that the booking uses.
+export async function checkEachPerson(groups, check, idKey = 'mumukshu') {
+  try {
+    return await check(groups);
+  } catch (error) {
+    const people = (Array.isArray(groups) ? groups : []).flatMap(
+      (g) => g.mumukshus || g.guests || []
+    );
+    if (error.statusCode !== 400 || people.length < 2) throw error;
+
+    const refused = [];
+    const bookable = [];
+    for (const group of groups) {
+      const free = [];
+      for (const person of group.mumukshus || group.guests || []) {
+        try {
+          await check([{ ...group, mumukshus: [person] }]);
+          free.push(person);
+        } catch (e) {
+          if (e.statusCode !== 400) throw e;
+          refused.push({ [idKey]: person, reason: shortReason(e.message) });
+        }
+      }
+      if (free.length) bookable.push({ ...group, mumukshus: free });
+    }
+    // Closed or already booked is still told for each person. Only an error about the
+    // request itself (wrong dates, for example) stays one error.
+    const sameForAll = refused.every((r) => r.reason === error.message);
+    if (!refused.length || (!bookable.length && sameForAll)) throw error;
+    return [
+      ...(bookable.length ? await check(bookable) : []),
+      ...refused.map((r) => ({
+        ...r,
+        status: STATUS_NOT_AVAILABLE,
+        charge: 0,
+        availableCredits: 0
+      }))
+    ];
+  }
 }
 
 export async function checkRoomAvailabilityForMumukshus(

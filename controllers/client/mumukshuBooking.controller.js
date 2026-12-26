@@ -22,7 +22,8 @@ import {
   bookRoomForMumukshus,
   checkRoomAvailabilityForMumukshus,
   bookFlatForMumukshus,
-  checkFlatAvailabilityForMumukshus
+  checkFlatAvailabilityForMumukshus,
+  checkEachPerson
 } from '../../helpers/roomBooking.helper.js';
 import {
   bookAdhyayanForMumukshus,
@@ -470,7 +471,7 @@ async function validate(body, user, data, utsav, response) {
   let totalCharge = 0;
   switch (data.booking_type) {
     case TYPE_ROOM:
-      response.roomDetails = await checkRoomAvailability(data, user, utsav);
+      response.roomDetails = await checkRoomAvailability(body, data, user, utsav);
       totalCharge += response.roomDetails.reduce(
         (partialSum, room) => partialSum + room.charge,
         0
@@ -516,7 +517,7 @@ async function validate(body, user, data, utsav, response) {
       break;
 
     case TYPE_FLAT:
-      response.flatDetails = await checkFlatAvailability(data, user);
+      response.flatDetails = await checkFlatAvailability(body, data, user);
       totalCharge += response.flatDetails.reduce(
         (partialSum, flat) => partialSum + flat.charge,
         0
@@ -580,17 +581,13 @@ async function bookUtsav(data, t, user) {
   return result;
 }
 
-async function checkRoomAvailability(data, user, utsav) {
+async function checkRoomAvailability(body, data, user, utsav) {
   const { checkin_date, checkout_date, mumukshuGroup } = data.details;
-  const result = await checkRoomAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    mumukshuGroup,
-    user,
-    utsav
-  );
+  const check = (groups) =>
+    checkRoomAvailabilityForMumukshus(checkin_date, checkout_date, groups, user, utsav);
 
-  return result;
+  // Only apps that can show an answer for each person ask for it.
+  return body.per_person ? checkEachPerson(mumukshuGroup, check) : check(mumukshuGroup);
 }
 
 async function checkFoodAvailability(body, data, user, utsav) {
@@ -664,20 +661,17 @@ async function bookFlat(body, data, t, user) {
   };
 }
 
-async function checkFlatAvailability(data, user) {
+async function checkFlatAvailability(body, data, user) {
   const { checkin_date, checkout_date, mumukshus } = data.details;
 
   if (!checkout_date) {
     throw new ApiError(400, 'checkout_date is required for flat booking');
   }
 
-  const result = await checkFlatAvailabilityForMumukshus(
-    checkin_date,
-    checkout_date,
-    mumukshus,
-    user
-  );
-  return result;
+  const check = ([group]) =>
+    checkFlatAvailabilityForMumukshus(checkin_date, checkout_date, group.mumukshus, user);
+
+  return body.per_person ? checkEachPerson([{ mumukshus }], check) : check([{ mumukshus }]);
 }
 
 function validateFlatBookingConstraints(primary_booking, addons) {
