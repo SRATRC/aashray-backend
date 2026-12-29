@@ -34,14 +34,19 @@ function record(req, res) {
   const headers = Object.fromEntries(['x-platform', 'x-app-version', 'authorization'].filter((h) => req.headers[h]).map((h) => [h, req.headers[h]]));
   const entry = { method: req.method, url: req.url, headers };
   recording.push(entry);
+  // Only watches what passes: a listener of its own would start the body flowing before the route is ready for it, and a slow or uploaded one would be lost.
   const body = [];
-  req.on('data', (c) => body.push(c));
-  req.on('end', () => {
-    const sent = Buffer.concat(body);
-    const type = req.headers['content-type'] || '';
-    if (sent.length && /json/.test(type)) entry.body = JSON.parse(sent);
-    else if (sent.length) entry.file = { type, base64: sent.length < 50_000 ? sent.toString('base64') : null };
-  });
+  const tell = req.emit;
+  req.emit = function (event, chunk) {
+    if (event === 'data') body.push(Buffer.from(chunk));
+    if (event === 'end') {
+      const sent = Buffer.concat(body);
+      const type = req.headers['content-type'] || '';
+      if (sent.length && /json/.test(type)) entry.body = JSON.parse(sent);
+      else if (sent.length) entry.file = { type, base64: sent.length < 50_000 ? sent.toString('base64') : null };
+    }
+    return tell.apply(this, arguments);
+  };
   const out = [];
   const { write, end } = res;
   res.write = (c, ...a) => (c && out.push(Buffer.from(c)), write.call(res, c, ...a));
