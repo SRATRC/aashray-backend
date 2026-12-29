@@ -131,13 +131,13 @@ jobs:
 
   # The whole staff panel in a real browser against this backend, in four parts at the same time.
   panel-parts:
-    name: panel ${{ matrix.part }} of 4
+    name: panel ${{ matrix.part }} of 5
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     services: *mysql
     env:
       E2E_MYSQL_PORT: 3306
@@ -188,7 +188,7 @@ jobs:
       - name: Staff do their work in the panel
         if: steps.tests.outputs.there
         working-directory: panel/e2e
-        run: npm test -- --shard=${{ matrix.part }}/4
+        run: npm test -- --shard=${{ matrix.part }}/5
       - name: Keep what happened
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4

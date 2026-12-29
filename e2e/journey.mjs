@@ -2,6 +2,7 @@
 //   journey('Asha books a stay, pays, and gets her messages', async ({ member, pay, db, sent }) => { … });
 // Run all: npm run test:journeys      One file: npm run test:journeys -- payments
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { startStack } from './stack.mjs';
@@ -9,10 +10,10 @@ import { startStack } from './stack.mjs';
 export { assert };
 let stack;
 const base = Number(process.env.E2E_PORT || 9900);
-// Each file runs in its own process; the name gives it its own port.
-const own = [...path.basename(process.argv[1] || 'x')].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 80, 7);
+// Each file runs in its own process; its place in the folder gives it its own port.
+const own = fs.readdirSync(path.join(import.meta.dirname, 'journeys')).indexOf(path.basename(process.argv[1] || ''));
 
-before(async () => (stack = await startStack({ port: base + own * 2 })));
+before(async () => (stack = await startStack({ port: base + (own + 1) * 2 })));
 after(() => stack.stop());
 
 const call = async (method, address, body, headers = {}) => {
@@ -48,11 +49,14 @@ async function run(body) {
     day: (n = 0) => new Date(Date.parse(`${stack.world.today}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10),
     /** What Razorpay does after a member pays: pay(order) or pay(order, { status: 'failed' }) or { amount: 1 } or { times: 3 }. */
     pay: (order, more) => stack.control('POST /pay', { orderId: order?.id || order, ...more }),
-    /** Messages are sent after the answer; this waits until the check holds. */
+    /** Messages are sent after the answer. This waits until the check holds and nothing more has come for a moment. */
     sent: async (enough = () => true) => {
-      for (let i = 0; ; i++) {
+      for (let i = 0, before = -1, quiet = 0; ; i++) {
         const s = await stack.control('GET /sent');
-        if (enough(s) || i > 100) return s;
+        const now = s.whatsapp.length + s.email.length + s.push.length;
+        quiet = now === before ? quiet + 1 : 0;
+        before = now;
+        if ((enough(s) && quiet >= 3) || i > 100) return s;
         await new Promise((r) => setTimeout(r, 50));
       }
     },
