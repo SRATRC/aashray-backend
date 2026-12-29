@@ -1,0 +1,181 @@
+// The real backend, started the way production starts it, on the made-up world. Started by stack.mjs, never by hand.
+// Next to it runs a control server that tests use to reset the world, pay, move the clock, and see what was sent out.
+import http from 'node:http';
+import cron from 'node-cron';
+import { clearOutside, mailServer, outsideServer, razorpayPays, sent, setOutside } from './outside.mjs';
+
+const e2e = globalThis.__e2e;
+if (!e2e || !/^e2e_/.test(process.env.DB_NAME || '')) throw new Error('Start this with e2e/stack.mjs: it refuses any database not named e2e_*');
+const PORT = Number(process.env.PORT);
+
+e2e.outsidePort = await outsideServer();
+process.env.SES_SMTP_PORT = String(await mailServer());
+
+// Scheduled jobs run when a test asks for them, not on the clock.
+const jobs = [];
+cron.schedule = (when, run) => (jobs.push({ when, run }), { start() {}, stop() {} });
+
+// Everything the app asks for passes here first: it can be slowed, cut or left hanging, and it is recorded.
+let network = { mode: 'up' };
+let recording = null;
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (event, req, res) {
+  if (event !== 'request' || this.address()?.port !== PORT) return emit.apply(this, arguments);
+  const hit = network.mode !== 'up' && (!network.match || new RegExp(network.match).test(`${req.method} ${req.url}`));
+  if (hit && network.mode === 'down') return req.socket.destroy(), true;
+  if (hit && network.mode === 'hang') return true;
+  if (recording) record(req, res);
+  const go = () => emit.call(this, event, req, res);
+  return hit && network.mode === 'slow' ? (setTimeout(go, network.ms || 6000), true) : go();
+};
+function record(req, res) {
+  const entry = { method: req.method, url: req.url, headers: { platform: req.headers['x-platform'], version: req.headers['x-app-version'] } };
+  recording.push(entry);
+  const body = [];
+  req.on('data', (c) => body.push(c));
+  req.on('end', () => {
+    const text = Buffer.concat(body).toString();
+    if (text && /json/.test(req.headers['content-type'] || '')) entry.body = JSON.parse(text);
+  });
+  const out = [];
+  const { write, end } = res;
+  res.write = (c, ...a) => (c && out.push(Buffer.from(c)), write.call(res, c, ...a));
+  res.end = (c, ...a) => {
+    if (c && typeof c !== 'function') out.push(Buffer.from(c));
+    entry.status = res.statusCode;
+    try { entry.response = JSON.parse(Buffer.concat(out).toString()); } catch { entry.response = null; }
+    return end.call(res, c, ...a);
+  };
+}
+
+const { default: sequelize } = await import('../config/database.js');
+// MySQL's own clock follows the test clock too.
+const { connectionManager } = sequelize;
+const getConnection = connectionManager.getConnection.bind(connectionManager);
+connectionManager.getConnection = async (options) => {
+  const conn = await getConnection(options);
+  if ((conn.e2eOffset || 0) !== e2e.offset) {
+    await conn.promise().query(`SET timestamp = ${e2e.offset ? Math.floor(Date.now() / 1000) : 'DEFAULT'}`);
+    conn.e2eOffset = e2e.offset;
+  }
+  return conn;
+};
+const world = await import('./world.mjs');
+await sequelize.sync();
+await world.emptyTables();
+await world.buildWorld();
+
+// A copy of the fresh world. Resetting puts back only the tables that changed.
+const tables = Object.values(sequelize.models).map((m) => m.getTableName());
+const q = (sql) => sequelize.query(sql, { logging: false });
+for (const t of tables) {
+  await q(`DROP TABLE IF EXISTS \`_fresh_${t}\``);
+  await q(`CREATE TABLE \`_fresh_${t}\` AS SELECT * FROM \`${t}\``);
+}
+const checksums = async (prefix = '') => {
+  const [rows] = await q(`CHECKSUM TABLE ${tables.map((t) => `\`${prefix}${t}\``).join(', ')}`);
+  return rows.map((r) => r.Checksum);
+};
+const fresh = await checksums();
+async function reset() {
+  network = { mode: 'up' };
+  recording = null;
+  e2e.offset = Number(process.env.E2E_CLOCK_OFFSET || 0);
+  clearOutside();
+  const now = await checksums();
+  const changed = tables.filter((_, i) => now[i] !== fresh[i]);
+  const conn = await connectionManager.getConnection();
+  const run = (sql) => conn.promise().query(sql);
+  try {
+    await run('SET FOREIGN_KEY_CHECKS = 0');
+    for (const t of changed) {
+      await run(`TRUNCATE TABLE \`${t}\``);
+      await run(`INSERT INTO \`${t}\` SELECT * FROM \`_fresh_${t}\``);
+    }
+  } finally {
+    await run('SET FOREIGN_KEY_CHECKS = 1');
+    connectionManager.releaseConnection(conn);
+  }
+  return changed;
+}
+
+/** "11:30" in India moves the clock to that time today; a number moves it forward by that many hours. */
+async function setClock({ at, hours, days }) {
+  if (at) {
+    const target = Date.parse(`${world.indiaDay(days || 0)}T${at}:00+05:30`);
+    e2e.offset += target - Date.now();
+  } else e2e.offset += ((hours || 0) + (days || 0) * 24) * 3600e3;
+  return { now: new Date().toISOString(), india: `${world.indiaDay()} ${new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(11, 16)}` };
+}
+
+const control = {
+  'GET /world': () => ({
+    password: world.PASSWORD, people: world.PEOPLE, rooms: world.ROOMS, bookings: world.BOOKINGS, today: world.indiaDay(),
+    events: dated(world.EVENTS), packages: dated(world.PACKAGES), closed: dated({ closed: world.CLOSED }).closed
+  }),
+  'POST /reset': reset,
+  'POST /sql': async ({ sql, values }) => (await sequelize.query(sql, { replacements: values, logging: false }))[0],
+  'GET /sent': () => ({ ...sent, refused: e2e.refused }),
+  'POST /outside': (b) => setOutside(b),
+  'POST /clock': setClock,
+  'POST /network': (b) => ((network = b), b),
+  'POST /record': () => ((recording = []), 'recording'),
+  'GET /record': () => recording,
+  // Every address the backend answers: [{ method, path }].
+  'GET /routes': () => routes(app._router.stack),
+  // What Razorpay does after a member finishes paying: it calls the backend's webhook.
+  'POST /pay': async ({ orderId, status, amount, times = 1 }) => {
+    const event = razorpayPays(orderId, { status, amount });
+    const replies = [];
+    for (let i = 0; i < times; i++) {
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/v1/razorpay/verifyPayment`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event)
+      });
+      replies.push({ status: r.status, body: await r.json() });
+    }
+    return replies.at(-1);
+  },
+  // Runs the scheduled jobs with this schedule. The first */30 job is the sweep that cancels unpaid bookings.
+  'POST /jobs': async ({ when = '*/30 * * * *' } = {}) => {
+    if (!jobs.length) await import('../cron.js');
+    const due = jobs.filter((j) => j.when === when);
+    for (const j of due) await j.run();
+    return due.length;
+  }
+};
+function routes(stack, under = '') {
+  return stack.flatMap((layer) => {
+    if (layer.route) return [layer.route.path].flat().flatMap((p) => Object.keys(layer.route.methods).map((m) => ({ method: m === '_all' ? 'ANY' : m.toUpperCase(), path: under + p })));
+    if (!layer.handle.stack) return [];
+    const at = layer.regexp.fast_slash ? '' : layer.regexp.source.replace(/^\^/, '').replace(/\\\/\?\(\?=.*$/, '').replace(/\\\//g, '/');
+    return routes(layer.handle.stack, under + at);
+  });
+}
+const dated = (list) =>
+  Object.fromEntries(Object.entries(list).map(([k, v]) => [k, { ...v, start: world.indiaDay(v.from), end: world.indiaDay(v.to) }]));
+
+const controlServer = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', async () => {
+    const run = control[`${req.method} ${req.url}`];
+    try {
+      const result = run ? await run(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}) : null;
+      res.writeHead(run ? 200 : 404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(result ?? null));
+    } catch (err) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: err.stack }));
+    }
+  });
+});
+
+const { app } = await import('../app.js');
+await new Promise((ok) => controlServer.listen(PORT + 1, ok));
+for (;;) {
+  const up = await fetch(`http://127.0.0.1:${PORT}/api/health`).catch(() => null);
+  if (up?.ok) break;
+  await new Promise((r) => setTimeout(r, 50));
+}
+process.send?.('ready');
+process.on('disconnect', () => process.exit(0));
