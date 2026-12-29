@@ -132,6 +132,8 @@ const control = {
   'GET /record': () => recording,
   // Every address the backend answers: [{ method, path }].
   'GET /routes': () => routes(app._router.stack),
+  // From now on every address stops where its real work would begin and answers 299: whoever gets that was let in.
+  'POST /door-only': () => doorOnly(app._router.stack),
   // What Razorpay does after a member finishes paying: it calls the backend's webhook.
   'POST /pay': async ({ orderId, status, amount, times = 1 }) => {
     const event = razorpayPays(orderId, { status, amount });
@@ -159,6 +161,12 @@ function routes(stack, under = '') {
     const at = layer.regexp.fast_slash ? '' : layer.regexp.source.replace(/^\^/, '').replace(/\\\/\?\(\?=.*$/, '').replace(/\\\//g, '/');
     return routes(layer.handle.stack, under + at);
   });
+}
+function doorOnly(stack) {
+  for (const layer of stack) {
+    if (layer.route) layer.route.stack.at(-1).handle = (_req, res) => res.status(299).json({});
+    else if (layer.handle.stack) doorOnly(layer.handle.stack);
+  }
 }
 const dated = (list) =>
   Object.fromEntries(Object.entries(list).map(([k, v]) => [k, { ...v, start: world.indiaDay(v.from), end: world.indiaDay(v.to) }]));
