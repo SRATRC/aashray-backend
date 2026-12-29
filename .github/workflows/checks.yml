@@ -3,6 +3,8 @@ name: Checks
 on:
   pull_request:
     branches: [dev, main]
+  push: # temporary, to prove it runs
+    branches: [ci/e2e]
 
 # A new push to the same pull request replaces the run in progress.
 concurrency:
@@ -72,3 +74,134 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() }}
         run: npm test --ignore-scripts -- --silent
+
+  # Real days at the Research Centre on a real server with made-up people. On a Mac: npm run test:journeys,
+  # npm run test:database and npm run test:apps.
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services: &mysql
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      E2E_MYSQL_PORT: 3306
+      E2E_MYSQL_PASSWORD: root
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the database check compares with the branch this goes into
+
+      - name: Use Node.js 23
+        uses: actions/setup-node@v4
+        with:
+          node-version: 23.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - &fast-database
+        name: Let the test database take many connections
+        run: mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL max_connections = 600; SET GLOBAL innodb_flush_log_at_trx_commit = 0; SET GLOBAL sync_binlog = 0"
+
+      - name: Members and staff go through their day
+        run: npm run test:journeys
+
+      - name: The live database will match the code after a deploy
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.base_ref || 'dev' }}
+        run: npm run test:database -- "origin/$BASE"
+
+      - name: Apps on members' phones still understand every answer
+        if: ${{ !cancelled() }}
+        run: npm run test:apps
+
+  # The whole staff panel in a real browser against this backend, in four parts at the same time.
+  panel-parts:
+    name: panel ${{ matrix.part }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services: *mysql
+    env:
+      E2E_MYSQL_PORT: 3306
+      E2E_MYSQL_PASSWORD: root
+      AASHRAY_BACKEND: ${{ github.workspace }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # A change that needs both sides has the same branch name in both projects. Otherwise the panel's dev is used.
+      - name: Pick the panel branch
+        id: panel
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git ls-remote --exit-code --heads https://github.com/SRATRC/aashray-admin "refs/heads/$BRANCH" > /dev/null || BRANCH=dev
+          echo "Testing with the panel's $BRANCH branch"
+          echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+      - name: Checkout the staff panel
+        uses: actions/checkout@v4
+        with:
+          repository: SRATRC/aashray-admin
+          ref: ${{ steps.panel.outputs.ref }}
+          path: panel
+          persist-credentials: false
+      - name: See if that branch has the tests
+        id: tests
+        run: test -f panel/e2e/package-lock.json && echo "there=yes" >> "$GITHUB_OUTPUT" || echo "::warning::This panel branch has no tests yet, so the panel was not checked."
+
+      - name: Use Node.js 23
+        if: steps.tests.outputs.there
+        uses: actions/setup-node@v4
+        with:
+          node-version: 23.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            panel/e2e/package-lock.json
+      - name: Install dependencies
+        if: steps.tests.outputs.there
+        run: |
+          npm ci
+          cd panel/e2e && npm ci && npx playwright install --with-deps --only-shell chromium
+      - *fast-database
+      - name: Staff do their work in the panel
+        if: steps.tests.outputs.there
+        working-directory: panel/e2e
+        run: npm test -- --shard=${{ matrix.part }}/4
+      - name: Keep what happened
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-${{ matrix.part }}
+          path: panel/e2e/.out/report
+          include-hidden-files: true
+          retention-days: 7
+
+  # One name for the four parts, so a pull request needs only this one.
+  panel:
+    needs: panel-parts
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ needs.panel-parts.result }}" = success ]'

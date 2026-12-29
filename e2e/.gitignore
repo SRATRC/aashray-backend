@@ -1,0 +1,2 @@
+# Tests that describe a security fault which is still open stay off GitHub.
+*.private.*

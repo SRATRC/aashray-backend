@@ -13,7 +13,10 @@
     "logs:clean": "rm -rf logs/*",
     "lint:undef": "eslint . && node scripts/check-dynamic-imports.mjs",
     "pretest": "npm run lint:undef",
-    "test": "jest --runInBand --forceExit --coverage=false"
+    "test": "jest --runInBand --forceExit --coverage=false",
+    "test:journeys": "node e2e/run-journeys.mjs",
+    "test:database": "node e2e/check-database.mjs",
+    "test:apps": "node e2e/replay.mjs"
   },
   "keywords": [],
   "author": "",

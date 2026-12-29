@@ -1,5 +1,6 @@
 // The real backend, started the way production starts it, on the made-up world. Started by stack.mjs, never by hand.
 // Next to it runs a control server that tests use to reset the world, pay, move the clock, and see what was sent out.
+import fs from 'node:fs';
 import http from 'node:http';
 import cron from 'node-cron';
 import { clearOutside, mailServer, outsideServer, razorpayPays, sent, setOutside } from './outside.mjs';
@@ -29,13 +30,17 @@ http.Server.prototype.emit = function (event, req, res) {
   return hit && network.mode === 'slow' ? (setTimeout(go, network.ms || 6000), true) : go();
 };
 function record(req, res) {
-  const entry = { method: req.method, url: req.url, headers: { platform: req.headers['x-platform'], version: req.headers['x-app-version'] } };
+  if (req.url.endsWith('/razorpay/verifyPayment')) return; // paying again sends this again
+  const headers = Object.fromEntries(['x-platform', 'x-app-version', 'authorization'].filter((h) => req.headers[h]).map((h) => [h, req.headers[h]]));
+  const entry = { method: req.method, url: req.url, headers };
   recording.push(entry);
   const body = [];
   req.on('data', (c) => body.push(c));
   req.on('end', () => {
-    const text = Buffer.concat(body).toString();
-    if (text && /json/.test(req.headers['content-type'] || '')) entry.body = JSON.parse(text);
+    const sent = Buffer.concat(body);
+    const type = req.headers['content-type'] || '';
+    if (sent.length && /json/.test(type)) entry.body = JSON.parse(sent);
+    else if (sent.length) entry.file = { type, base64: sent.length < 50_000 ? sent.toString('base64') : null };
   });
   const out = [];
   const { write, end } = res;
@@ -61,7 +66,11 @@ connectionManager.getConnection = async (options) => {
   return conn;
 };
 const world = await import('./world.mjs');
+// Every model, also those only one route loads, so every table exists and is reset between tests.
+for (const f of fs.readdirSync(new URL('../models', import.meta.url))) if (f.endsWith('.model.js')) await import(`../models/${f}`);
 await sequelize.sync();
+// Where the live database is narrower than the model says, so a test fails where a real member would.
+await sequelize.query('ALTER TABLE utsav_booking MODIFY other VARCHAR(255) NULL');
 await world.emptyTables();
 await world.buildWorld();
 
@@ -154,18 +163,24 @@ function routes(stack, under = '') {
 const dated = (list) =>
   Object.fromEntries(Object.entries(list).map(([k, v]) => [k, { ...v, start: world.indiaDay(v.from), end: world.indiaDay(v.to) }]));
 
+const replayed = ['/sql', '/pay', '/clock', '/jobs', '/outside'];
 const controlServer = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
     const run = control[`${req.method} ${req.url}`];
     try {
-      const result = run ? await run(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}) : null;
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      // What a test did besides using the app is part of the recording, so it can be done again (see replay.mjs).
+      const entry = recording && replayed.includes(req.url) && { control: `${req.method} ${req.url}`, body };
+      if (entry) recording.push(entry);
+      const result = run ? await run(body) : null;
+      if (entry) entry.response = result;
       res.writeHead(run ? 200 : 404, { 'content-type': 'application/json' });
       res.end(JSON.stringify(result ?? null));
     } catch (err) {
       res.writeHead(500, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: err.stack }));
+      res.end(JSON.stringify({ error: `${err.message}\n${err.stack}` }));
     }
   });
 });

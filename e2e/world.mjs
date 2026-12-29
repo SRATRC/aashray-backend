@@ -126,7 +126,7 @@ export async function buildWorld() {
       city: x.incomplete ? null : x.country ? 'Boston' : 'Mumbai',
       pin: x.incomplete ? null : '400001',
       center: x.incomplete ? null : 'Mumbai',
-      pfp: x.incomplete ? null : 'https://e2e.s3.ap-south-1.amazonaws.com/pfp.png',
+      pfp: x.incomplete ? null : process.env.E2E_PICTURE || 'https://e2e.s3.ap-south-1.amazonaws.com/pfp.png',
       status: x.status || C.STATUS_OFFPREM,
       res_status: x.res || C.STATUS_MUMUKSHU,
       credits: x.credits || null,
