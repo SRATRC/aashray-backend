@@ -84,23 +84,7 @@ import { sendUtsavStatusChangeWhatsApp, sendUnifiedWhatsApp } from '../../helper
 import { issueFoodPlate } from '../../helpers/foodBooking.helper.js';
 
 function normalizeRoomLabel(roomStr) {
-  if (!roomStr) return '';
-  const str = String(roomStr).trim();
-  const numMatch = str.match(/\d+/);
-  const num = numMatch ? parseInt(numMatch[0], 10) : 0;
-
-  if (num >= 1 && num <= 60) {
-    // Inside RC Room (OAG / NAG)
-    if (str.includes('_')) {
-      const suffix = str.substring(str.indexOf('_'));
-      return `Room ${num}${suffix}`;
-    }
-    return `Room ${num}`;
-  } else if (num >= 200 || str.toLowerCase().startsWith('flat')) {
-    // Resident Flat
-    return str.toLowerCase().startsWith('flat') ? str : `Flat ${num}`;
-  }
-  return str;
+  return roomStr ? String(roomStr).trim() : '';
 }
 
 export const createUtsavBookingByAdmin = async (req, res) => {
@@ -2090,7 +2074,8 @@ export const issuePlate = async (req, res) => {
     req.body.meal,
     t,
     req.body.date,
-    req.body.scannedAt
+    req.body.scannedAt,
+    30
   );
 
   await t.commit();
@@ -3367,11 +3352,15 @@ export const getUncheckedInBedsReport = async (req, res) => {
 
     if (hasBed && isUncheckedIn) {
       const roomStr = String(b.roomno).trim();
-      let property = 'RC_OAG';
-      let floor = 'GF';
-      const numMatch = roomStr.match(/\d+/);
+      const isNonRc = /villa|garhat|studio|school|hall|tbd|no\s*accom/i.test(roomStr);
+      let property = 'External';
+      let floor = '—';
+      const numMatch = isNonRc ? null : roomStr.match(/\d+/);
       const roomNum = numMatch ? parseInt(numMatch[0], 10) : 0;
-      if (roomNum >= 1 && roomNum <= 18) {
+      if (isNonRc) {
+        property = 'External';
+        floor = '—';
+      } else if (roomNum >= 1 && roomNum <= 18) {
         property = 'OAG';
         floor = 'GF';
       } else if (roomNum >= 19 && roomNum <= 36) {
@@ -3611,11 +3600,15 @@ export const getAllottedBedsReport = async (req, res) => {
     const age = card.dob ? Math.floor((new Date() - new Date(card.dob)) / (365.25 * 24 * 3600 * 1000)) : null;
 
     const roomStr = String(b.roomno).trim();
-    let property = 'RC_OAG';
-    let floor = 'GF';
-    const numMatch = roomStr.match(/\d+/);
+    const isNonRc = /villa|garhat|studio|school|hall|tbd|no\s*accom/i.test(roomStr);
+    let property = 'External';
+    let floor = '—';
+    const numMatch = isNonRc ? null : roomStr.match(/\d+/);
     const roomNum = numMatch ? parseInt(numMatch[0], 10) : 0;
-    if (roomNum >= 19 && roomNum <= 36) {
+    if (isNonRc) {
+      property = 'External';
+      floor = '—';
+    } else if (roomNum >= 19 && roomNum <= 36) {
       property = 'RC_OAG';
       floor = 'FF';
     } else if (roomNum >= 37 && roomNum <= 48) {
@@ -3644,7 +3637,7 @@ export const getAllottedBedsReport = async (req, res) => {
       age,
       center: card.center || '',
       roomno: normalizeRoomLabel(roomStr),
-      property: (roomNum >= 1 && roomNum <= 60) ? (roomNum >= 37 && roomNum <= 60 ? "RC_NAG" : "RC_OAG") : ((roomNum >= 200 || roomStr.toLowerCase().startsWith('flat')) ? "Flat" : "External"),
+      property,
       floor,
       package_name: pkgName,
       status: b.status,
