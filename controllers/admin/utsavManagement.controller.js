@@ -93,25 +93,22 @@ function normalizeRoomLabel(roomStr) {
     return str;
   }
 
-  // Only normalize plain RC rooms (e.g. "23", "Room 23", "Room No 23", "Room 50_Down", "Room No 50 Down")
-  const rcMatch = str.match(/^(?:room(?:\s*no\.?)?\s*)?(\d+)(.*)$/i);
+  // Only normalize plain RC rooms (e.g. "23", "Room 23", "Room No 23", "Room #23_A", "17-A", "Room No 50 Down")
+  const rcMatch = str.match(/^(?:room(?:\s*(?:no\.?|#))?[\s_-]*)?(\d+)(?:(_.+)|[\s-]+(down|floor(?:_\d+)?|[a-z]\d?|\d{1,2}))?$/i);
   if (rcMatch) {
     const num = parseInt(rcMatch[1], 10);
-    const rest = (rcMatch[2] || '').trim();
+    const rawRest = (rcMatch[2] || rcMatch[3] || '').trim();
+    const rest = rawRest.replace(/^[\s_-]+/, '').replace(/[\s-]+/g, '_');
     if (num >= 1 && num <= 60) {
-      if (rest) {
-        return `Room ${num}${rest.startsWith('_') ? rest : `_${rest}`}`;
-      }
-      return `Room ${num}`;
+      return rest ? `Room ${num}_${rest}` : `Room ${num}`;
     }
-    if (num >= 200) {
+    if (num >= 200 && !rawRest) {
       return `Flat ${num}`;
     }
   }
 
   if (lower.startsWith('flat')) {
-    const flatMatch = str.match(/(\d+)/);
-    return flatMatch ? `Flat ${parseInt(flatMatch[1], 10)}` : str;
+    return str;
   }
 
   return str;
