@@ -84,34 +84,7 @@ import { sendUtsavStatusChangeWhatsApp, sendUnifiedWhatsApp } from '../../helper
 import { issueFoodPlate } from '../../helpers/foodBooking.helper.js';
 
 function normalizeRoomLabel(roomStr) {
-  if (!roomStr) return '';
-  const str = String(roomStr).trim();
-  const lower = str.toLowerCase();
-
-  // Preserve non-RC room labels exactly as-is (e.g. COM Villa, Garhat, Studio, School, TBD)
-  if (/villa|garhat|studio|school|hall|tbd|no\s*accom/i.test(str)) {
-    return str;
-  }
-
-  // Only normalize plain RC rooms (e.g. "23", "Room 23", "Room No 23", "Room #23_A", "17-A", "Room No 50 Down")
-  const rcMatch = str.replace(/^flat(?:\s*(?:no\.?|#))?[\s_-]*(?=[2-9]\d{2})/i, '').match(/^(?:room(?:\s*(?:no\.?|#))?[\s_-]*)?(\d+)(?:\s*(_.+)|[\s-]*((?:down|floor)(?:[\s_-]*\d+)?|[a-z]\d?|\d{1,2}))?$/i);
-  if (rcMatch) {
-    const num = parseInt(rcMatch[1], 10);
-    const rawRest = (rcMatch[2] || rcMatch[3] || '').trim();
-    const rest = rawRest.replace(/^[\s_-]+/, '').replace(/[\s-]+/g, '_').replace(/^(?:[a-z]\d?|floor(?:_?\d+)?)$/i, (s) => s.toUpperCase());
-    if (num >= 1 && num <= 60) {
-      return rest ? `Room ${num}_${rest}` : `Room ${num}`;
-    }
-    if (num >= 200) {
-      return rest ? `Flat ${num}_${rest}` : `Flat ${num}`;
-    }
-  }
-
-  if (lower.startsWith('flat')) {
-    return str;
-  }
-
-  return str;
+  return roomStr ? String(roomStr).trim() : '';
 }
 
 export const createUtsavBookingByAdmin = async (req, res) => {
