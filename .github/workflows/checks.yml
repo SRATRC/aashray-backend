@@ -3,6 +3,8 @@ name: Checks
 on:
   pull_request:
     branches: [dev, main]
+  push: # temporary, to prove it runs
+    branches: [ci/e2e]
 
 # A new push to the same pull request replaces the run in progress.
 concurrency:
