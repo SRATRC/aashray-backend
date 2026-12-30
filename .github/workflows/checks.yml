@@ -123,9 +123,14 @@ jobs:
           BASE: ${{ github.base_ref || 'dev' }}
         run: npm run test:database -- "origin/$BASE"
 
+      # A change that needs both sides has the same branch name in both projects. Otherwise the app's main is used.
       - name: Apps on members' phones still understand every answer
         if: ${{ !cancelled() }}
-        run: npm run test:apps
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git ls-remote --exit-code --heads https://github.com/SRATRC/aashray-app "refs/heads/$BRANCH" > /dev/null || BRANCH=main
+          APP_BRANCH="$BRANCH" npm run test:apps
 
   # The whole staff panel in a real browser against this backend, in four parts at the same time.
   panel-parts:
