@@ -86,20 +86,34 @@ import { issueFoodPlate } from '../../helpers/foodBooking.helper.js';
 function normalizeRoomLabel(roomStr) {
   if (!roomStr) return '';
   const str = String(roomStr).trim();
-  const numMatch = str.match(/\d+/);
-  const num = numMatch ? parseInt(numMatch[0], 10) : 0;
+  const lower = str.toLowerCase();
 
-  if (num >= 1 && num <= 60) {
-    // Inside RC Room (OAG / NAG)
-    if (str.includes('_')) {
-      const suffix = str.substring(str.indexOf('_'));
-      return `Room ${num}${suffix}`;
-    }
-    return `Room ${num}`;
-  } else if (num >= 200 || str.toLowerCase().startsWith('flat')) {
-    // Resident Flat
-    return str.toLowerCase().startsWith('flat') ? str : `Flat ${num}`;
+  // Preserve non-RC room labels exactly as-is (e.g. COM Villa, Garhat, Studio, School, TBD)
+  if (/villa|garhat|studio|school|hall|tbd|no\s*accom/i.test(str)) {
+    return str;
   }
+
+  // Only normalize plain RC rooms (e.g. "23", "Room 23", "Room No 23", "Room 50_Down", "Room No 50 Down")
+  const rcMatch = str.match(/^(?:room(?:\s*no\.?)?\s*)?(\d+)(.*)$/i);
+  if (rcMatch) {
+    const num = parseInt(rcMatch[1], 10);
+    const rest = (rcMatch[2] || '').trim();
+    if (num >= 1 && num <= 60) {
+      if (rest) {
+        return `Room ${num}${rest.startsWith('_') ? rest : `_${rest}`}`;
+      }
+      return `Room ${num}`;
+    }
+    if (num >= 200) {
+      return `Flat ${num}`;
+    }
+  }
+
+  if (lower.startsWith('flat')) {
+    const flatMatch = str.match(/(\d+)/);
+    return flatMatch ? `Flat ${parseInt(flatMatch[1], 10)}` : str;
+  }
+
   return str;
 }
 
