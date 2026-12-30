@@ -94,7 +94,7 @@ function normalizeRoomLabel(roomStr) {
   }
 
   // Only normalize plain RC rooms (e.g. "23", "Room 23", "Room No 23", "Room #23_A", "17-A", "Room No 50 Down")
-  const rcMatch = str.match(/^(?:room(?:\s*(?:no\.?|#))?[\s_-]*)?(\d+)(?:(_.+)|[\s-]+(down|floor(?:_\d+)?|[a-z]\d?|\d{1,2}))?$/i);
+  const rcMatch = str.match(/^(?:room(?:\s*(?:no\.?|#))?[\s_-]*)?(\d+)(?:\s*(_.+)|[\s-]*((?:down|floor)(?:[\s_-]*\d+)?|[a-z]\d?|\d{1,2}))?$/i);
   if (rcMatch) {
     const num = parseInt(rcMatch[1], 10);
     const rawRest = (rcMatch[2] || rcMatch[3] || '').trim();
@@ -102,8 +102,8 @@ function normalizeRoomLabel(roomStr) {
     if (num >= 1 && num <= 60) {
       return rest ? `Room ${num}_${rest}` : `Room ${num}`;
     }
-    if (num >= 200 && !rawRest) {
-      return `Flat ${num}`;
+    if (num >= 200) {
+      return rest ? `Flat ${num}_${rest}` : `Flat ${num}`;
     }
   }
 
