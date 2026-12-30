@@ -2074,7 +2074,8 @@ export const issuePlate = async (req, res) => {
     req.body.meal,
     t,
     req.body.date,
-    req.body.scannedAt
+    req.body.scannedAt,
+    30
   );
 
   await t.commit();

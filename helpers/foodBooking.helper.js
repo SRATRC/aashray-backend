@@ -723,7 +723,7 @@ export async function cancelAllMeals(start_date, end_date, cardno, updatedBy, t)
 
 
 
-export async function issueFoodPlate(cardno, meal, t, providedDate = null, scannedAt = null) {
+export async function issueFoodPlate(cardno, meal, t, providedDate = null, scannedAt = null, extraMinutes = 0) {
   // ✅ Use scannedAt timestamp if provided, fallback to providedDate or current IST date
   if (scannedAt && !moment(scannedAt).isValid()) {
     throw new ApiError(400, 'Invalid scannedAt timestamp');
@@ -735,9 +735,9 @@ export async function issueFoodPlate(cardno, meal, t, providedDate = null, scann
 
   const currentTime = referenceTime;
   const mealTimes = {
-    breakfast: referenceTime.clone().hour(10).minute(0).second(0), // Ends at 10:00 AM IST
-    lunch: referenceTime.clone().hour(14).minute(0).second(0),     // Ends at 2:00 PM IST
-    dinner: referenceTime.clone().hour(19).minute(0).second(0)     // Ends at 7:00 PM IST
+    breakfast: referenceTime.clone().hour(10).minute(0).second(0).add(extraMinutes, 'minutes'),
+    lunch: referenceTime.clone().hour(14).minute(0).second(0).add(extraMinutes, 'minutes'),
+    dinner: referenceTime.clone().hour(19).minute(0).second(0).add(extraMinutes, 'minutes')
   };
 
   // ✅ Find booking for the TARGET DATE (not always today)
