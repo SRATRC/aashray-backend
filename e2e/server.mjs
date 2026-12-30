@@ -29,9 +29,17 @@ http.Server.prototype.emit = function (event, req, res) {
   const go = () => emit.call(this, event, req, res);
   return hit && network.mode === 'slow' ? (setTimeout(go, network.ms || 6000), true) : go();
 };
+/** The same upload with four bytes of a picture instead of a big one, so that it can be kept and sent again. */
+function smallPicture(sent) {
+  const start = sent.indexOf('\r\n\r\n', sent.indexOf('filename=')) + 4;
+  const end = sent.indexOf('\r\n--', start);
+  if (sent.length < 50_000 || start < 4 || end < 0) return sent;
+  return Buffer.concat([sent.subarray(0, start), Buffer.from([255, 216, 255, 217]), sent.subarray(end)]);
+}
 function record(req, res) {
   if (req.url.endsWith('/razorpay/verifyPayment')) return; // paying again sends this again
-  const headers = Object.fromEntries(['x-platform', 'x-app-version', 'authorization'].filter((h) => req.headers[h]).map((h) => [h, req.headers[h]]));
+  delete req.headers['if-none-match']; // a phone that kept the last answer gets "nothing changed", and there would be no answer to save
+  const headers = Object.fromEntries(Object.entries(req.headers).filter(([h]) => h.startsWith('x-') || h === 'authorization'));
   const entry = { method: req.method, url: req.url, headers };
   recording.push(entry);
   // Only watches what passes: a listener of its own would start the body flowing before the route is ready for it, and a slow or uploaded one would be lost.
@@ -43,7 +51,7 @@ function record(req, res) {
       const sent = Buffer.concat(body);
       const type = req.headers['content-type'] || '';
       if (sent.length && /json/.test(type)) entry.body = JSON.parse(sent);
-      else if (sent.length) entry.file = { type, base64: sent.length < 50_000 ? sent.toString('base64') : null };
+      else if (sent.length) entry.file = { type, base64: smallPicture(sent).toString('base64') };
     }
     return tell.apply(this, arguments);
   };

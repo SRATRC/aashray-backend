@@ -66,9 +66,10 @@ export function pack(recording, world) {
   for (const [i, s] of recording.entries()) {
     if (s.url && s.status === undefined) continue; // the app left before the answer came
     const later = sent.slice(i + 1).join('\n');
+    const earlier = sent.slice(0, i + 1).join('\n'); // what the app or the test made up itself stays as it is
     const keep = {};
     for (const [at, v] of leaves(s.response)) {
-      if (typeof v !== 'string' || v.length < 8 || /\s|^\d{4}-\d\d-\d\d$/.test(v) || names.has(v) || fixed.includes(v) || !later.includes(inJson(v))) continue;
+      if (typeof v !== 'string' || v.length < 8 || /\s|^\d{4}-\d\d-\d\d$/.test(v) || names.has(v) || fixed.includes(v) || earlier.includes(inJson(v)) || !later.includes(inJson(v))) continue;
       names.set(v, `{{${names.size + 1}}}`);
       keep[names.get(v)] = at;
     }
@@ -76,7 +77,7 @@ export function pack(recording, world) {
     if (s.control) {
       const onlyLooks = /^\s*(select|show)\b/i.test(s.body?.sql || '');
       if (!onlyLooks || kept.keep) steps.push({ control: s.control, body: swap(s.body, names), ...kept });
-    } else if (!s.file || s.file.base64)
+    } else
       steps.push({ ask: swap(`${s.method} ${s.url}`, names), headers: swap(s.headers, names), body: swap(s.body, names), file: s.file, status: s.status, shape: shapeOf(s.response), ...kept });
   }
   return steps;
@@ -89,8 +90,14 @@ export async function replay(stack, steps) {
   const wrong = [];
   for (const [i, s] of steps.entries()) {
     let answer;
-    if (s.control) answer = await stack.control(s.control, swap(s.body, names));
-    else {
+    if (s.control) {
+      try {
+        answer = await stack.control(s.control, swap(s.body, names));
+      } catch (e) {
+        if (!s.loose) wrong.push({ step: i, ask: s.control, problems: [e.message.split('\n')[0]] });
+        continue;
+      }
+    } else {
       const [method, url] = swap(s.ask, names).split(' ');
       const headers = { ...swap(s.headers, names), connection: 'close', ...(s.file ? { 'content-type': s.file.type } : s.body && { 'content-type': 'application/json' }) };
       const r = await fetch(stack.url + url, { method, headers, body: s.file ? Buffer.from(s.file.base64, 'base64') : s.body && JSON.stringify(swap(s.body, names)) });
