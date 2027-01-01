@@ -89,7 +89,16 @@ export const FetchUpcoming = async (req, res) => {
     LEFT JOIN card_db t8 ON t7.cardno = t8.cardno
     WHERE (t1.cardno = :cardno OR t1.bookedBy = :cardno)
       ${upcomingWhere}
-    ORDER BY t1.date ${orderDirection}
+    ORDER BY ${
+      upcomingOnly
+        ? `t1.date ${orderDirection}`
+        : // Next one first: active upcoming trips nearest-first, then the
+          // rest (past or cancelled) newest-first.
+          `(t1.date >= :today AND t1.status NOT IN (:doneStatuses)) DESC,
+           CASE WHEN t1.date >= :today AND t1.status NOT IN (:doneStatuses)
+                THEN t1.date END ASC,
+           t1.date DESC`
+    }, t1.bookingid DESC
     LIMIT :limit
     OFFSET :offset;`,
     {
@@ -102,7 +111,8 @@ export const FetchUpcoming = async (req, res) => {
         topUpLike: `${TOP_UP_MARK}%`,
         limit: pageSize,
         offset: offset,
-        ...(upcomingOnly ? { today } : {})
+        today,
+        doneStatuses: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED]
       },
       type: Sequelize.QueryTypes.SELECT
     }
