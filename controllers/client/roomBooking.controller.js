@@ -9,7 +9,10 @@ import {
   TYPE_FLAT,
   STATUS_PAYMENT_PENDING,
   BOOKING_STATUS_PENDING,
-  HOLD_REASON_COPY
+  HOLD_REASON_COPY,
+  STATUS_CANCELLED,
+  STATUS_ADMIN_CANCELLED,
+  ROOM_STATUS_CHECKEDOUT
 } from '../../config/constants.js';
 import { sendUnifiedEmail, sendUnifiedEmailForBookedBy } from '../helper.js';
 import { userCancelBooking } from '../../helpers/transactions.helper.js';
@@ -89,7 +92,16 @@ FROM
    AND t2.category IN (:category)
    LEFT JOIN card_db t3 ON t3.cardno = combined.bookedFor
    ${upcomingWhere}
-   ORDER BY combined.checkin ${orderDirection}
+   ORDER BY ${
+     upcomingOnly
+       ? `combined.checkin ${orderDirection}`
+       : // Next one first: active upcoming stays nearest-first, then the rest
+         // (past, checked out or cancelled) newest-first.
+         `(combined.checkout >= :today AND combined.status NOT IN (:doneStatuses)) DESC,
+          CASE WHEN combined.checkout >= :today AND combined.status NOT IN (:doneStatuses)
+               THEN combined.checkin END ASC,
+          combined.checkin DESC`
+   }, combined.bookingid DESC
    LIMIT :limit
    OFFSET :offset;
     `,
@@ -99,7 +111,8 @@ FROM
         category: [TYPE_ROOM, TYPE_GUEST_ROOM, TYPE_FLAT],
         limit: pageSize,
         offset: offset,
-        ...(upcomingOnly ? { today } : {})
+        today,
+        doneStatuses: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED, ROOM_STATUS_CHECKEDOUT]
       },
       type: Sequelize.QueryTypes.SELECT
     }
