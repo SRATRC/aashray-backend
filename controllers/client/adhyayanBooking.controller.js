@@ -145,8 +145,11 @@ export const FetchBookedShibir = async (req, res) => {
         ? `t2.start_date ${orderDirection}`
         : // Next one first: active upcoming bookings nearest-first, then the
           // rest (past or cancelled) newest-first.
-          `(t2.end_date >= :today AND t1.status NOT IN (:doneStatuses)) DESC,
+          // A staff-deleted Adhyayan keeps its bookings active, so it counts as done too.
+          `(t2.end_date >= :today AND t1.status NOT IN (:doneStatuses)
+            AND NOT (t2.status <=> :shibirDeleted)) DESC,
            CASE WHEN t2.end_date >= :today AND t1.status NOT IN (:doneStatuses)
+                 AND NOT (t2.status <=> :shibirDeleted)
                 THEN t2.start_date END ASC,
            t2.start_date DESC`
     }, t1.bookingid DESC
@@ -160,7 +163,8 @@ export const FetchBookedShibir = async (req, res) => {
         limit: pageSize,
         offset: offset,
         today,
-        doneStatuses: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED]
+        doneStatuses: [STATUS_CANCELLED, STATUS_ADMIN_CANCELLED],
+        shibirDeleted: STATUS_DELETED
       },
       type: Sequelize.QueryTypes.SELECT
     }
